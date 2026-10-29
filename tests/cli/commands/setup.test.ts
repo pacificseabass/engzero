@@ -10,15 +10,21 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { PassThrough } from "node:stream";
 
+import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import { loadConfig } from "../../../src/config/loadConfig.js";
 
 import {
+  addSetupSubcommand,
   createSetupConfig,
+  createTerminalPrompt,
   promptForMissingSetupOptions,
   renderSetupConfig,
+  type SetupCommandDependencies,
 } from "../../../src/cli/commands/setup.js";
 import { ConfigError } from "../../../src/util/errors.js";
 
@@ -307,6 +313,170 @@ describe("promptForMissingSetupOptions", () => {
     expect(options.timezone).toBe("UTC");
   });
 });
+
+describe("setup command", () => {
+  it("writes every flag value without prompting", async () => {
+    const homeDir = await createTempDir();
+    const configPath = join(homeDir, "custom", "config.yaml");
+    const logs: string[] = [];
+
+    await runSetupCommand(
+      [
+        "--config",
+        configPath,
+        "--vault-path",
+        "~/vault",
+        "--state-path",
+        "~/state.json",
+        "--default-project",
+        "foo",
+        "--timezone",
+        "UTC",
+      ],
+      {
+        homeDir,
+        log: (message) => logs.push(message),
+        prompt: async (question) => {
+          throw new Error(`Unexpected prompt: ${question}`);
+        },
+      },
+    );
+
+    expect(logs).toEqual([`Created config: ${configPath}`]);
+    expect(parseYaml(await readFile(configPath, "utf8"))).toEqual({
+      agent: { name: "engzero", timezone: "UTC" },
+      state: { type: "json", path: "~/state.json" },
+      vaults: [
+        {
+          id: "agent",
+          label: "engzero Agent Vault",
+          root_path: "~/vault",
+          capabilities: ["read", "write", "append"],
+        },
+      ],
+      projects: { default_project_id: "foo" },
+    });
+  });
+
+  it("asks every question in order when no flags are passed", async () => {
+    const homeDir = await createTempDir();
+    const questions: string[] = [];
+
+    await runSetupCommand([], {
+      homeDir,
+      log: () => undefined,
+      prompt: async (question) => {
+        questions.push(question);
+        return "";
+      },
+    });
+
+    expect(questions.map((question) => question.split(" [")[0])).toEqual([
+      "Config path",
+      "Agent vault path",
+      "State path",
+      "Default project id",
+      "Timezone",
+    ]);
+    const config = parseYaml(
+      await readFile(join(homeDir, ".config", "engzero", "config.yaml"), "utf8"),
+    ) as { projects: { default_project_id: string } };
+    expect(config.projects.default_project_id).toBe("agent-runtime");
+  });
+
+  it("passes --state-type through to the prompts and the config writer", async () => {
+    const homeDir = await createTempDir();
+    const questions: string[] = [];
+
+    await runSetupCommand(["--state-type", "log"], {
+      homeDir,
+      log: () => undefined,
+      prompt: async (question) => {
+        questions.push(question);
+        return "";
+      },
+    });
+
+    const config = parseYaml(
+      await readFile(join(homeDir, ".config", "engzero", "config.yaml"), "utf8"),
+    ) as { state: { type: string; path: string } };
+    expect(config.state.type).toBe("log");
+    expect(questions).toContain(`State path [${config.state.path}]: `);
+  });
+
+  it("passes --force through to the config writer", async () => {
+    const homeDir = await createTempDir();
+    const configPath = join(homeDir, "config.yaml");
+    await writeFile(configPath, "old configuration\n");
+    const flags = [
+      "--config", configPath,
+      "--vault-path", "~/vault",
+      "--state-path", "~/state.json",
+      "--default-project", "foo",
+      "--timezone", "UTC",
+    ];
+    const dependencies: SetupCommandDependencies = {
+      homeDir,
+      log: () => undefined,
+      prompt: async () => {
+        throw new Error("Unexpected prompt");
+      },
+    };
+
+    await expect(runSetupCommand(flags, dependencies)).rejects.toMatchObject({
+      code: "config-already-exists",
+    });
+    await runSetupCommand([...flags, "--force"], dependencies);
+
+    await expect(readFile(configPath, "utf8")).resolves.toContain(
+      '  default_project_id: "foo"',
+    );
+  });
+});
+
+describe("createTerminalPrompt", () => {
+  it("returns typed answers and fails clearly once input ends", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const terminal = createTerminalPrompt({ input, output });
+
+    try {
+      const first = terminal.ask("Config path [x]: ");
+      // Piped input delivers several lines in one chunk; none may be lost.
+      input.write("~/config.yaml\n~/vault\n");
+      await expect(first).resolves.toBe("~/config.yaml");
+      await expect(terminal.ask("Agent vault path [v]: ")).resolves.toBe(
+        "~/vault",
+      );
+
+      const second = terminal.ask("Default project id [agent-runtime]: ");
+      input.end();
+      const error = await second.catch((error: unknown) => error);
+
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error).toMatchObject({ code: "setup-input-closed" });
+      expect((error as ConfigError).message).toContain(
+        'Input ended before "Default project id" was answered',
+      );
+      await expect(terminal.ask("Timezone [UTC]: ")).rejects.toMatchObject({
+        code: "setup-input-closed",
+      });
+    } finally {
+      terminal.close();
+    }
+  });
+});
+
+async function runSetupCommand(
+  args: string[],
+  dependencies: SetupCommandDependencies,
+): Promise<void> {
+  const program = new Command();
+  program.exitOverride();
+  addSetupSubcommand(program, dependencies);
+
+  await program.parseAsync(["setup", ...args], { from: "user" });
+}
 
 async function createTempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "engzero-setup-"));

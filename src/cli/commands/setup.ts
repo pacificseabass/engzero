@@ -42,9 +42,38 @@ type SetupPromptQuestion = {
   defaultValue: string;
 };
 
-type SetupPrompt = (question: string) => Promise<string>;
+export type SetupPrompt = (question: string) => Promise<string>;
 
-export function addSetupSubcommand(program: Command): void {
+export type SetupPromptTerminal = {
+  ask: SetupPrompt;
+  close: () => void;
+};
+
+/**
+ * Option names as Commander parses them from the `setup` flags. Commander
+ * camel-cases `--config` to `config` and `--default-project` to
+ * `defaultProject`, which differ from the `SetupConfigOptions` keys.
+ */
+export type SetupCommandOptions = {
+  config?: string;
+  vaultPath?: string;
+  stateType?: string;
+  statePath?: string;
+  defaultProject?: string;
+  timezone?: string;
+  force?: boolean;
+};
+
+export type SetupCommandDependencies = {
+  prompt?: SetupPrompt;
+  homeDir?: string;
+  log?: (message: string) => void;
+};
+
+export function addSetupSubcommand(
+  program: Command,
+  dependencies: SetupCommandDependencies = {},
+): void {
   program
     .command("setup")
     .description("Create an initial engzero config file")
@@ -59,12 +88,31 @@ export function addSetupSubcommand(program: Command): void {
     .option("--default-project <id>", "Default project id")
     .option("--timezone <timezone>", "Agent timezone")
     .option("--force", "Overwrite an existing config file")
-    .action(async (options: SetupConfigOptions) => {
-      const setupOptions = await promptForMissingSetupOptions(options);
+    .action(async (options: SetupCommandOptions) => {
+      const setupOptions = await promptForMissingSetupOptions(
+        toSetupConfigOptions(options, dependencies.homeDir),
+        dependencies.prompt,
+      );
       const result = await createSetupConfig(setupOptions);
 
-      console.log(`Created config: ${result.configPath}`);
+      (dependencies.log ?? console.log)(`Created config: ${result.configPath}`);
     });
+}
+
+export function toSetupConfigOptions(
+  options: SetupCommandOptions,
+  homeDir?: string,
+): SetupConfigOptions {
+  return {
+    configPath: options.config,
+    vaultPath: options.vaultPath,
+    stateType: options.stateType,
+    statePath: options.statePath,
+    defaultProjectId: options.defaultProject,
+    timezone: options.timezone,
+    force: options.force,
+    homeDir,
+  };
 }
 
 export async function promptForMissingSetupOptions(
@@ -109,8 +157,8 @@ export async function promptForMissingSetupOptions(
     return resolved;
   }
 
-  const terminal = prompt === undefined ? createInterface({ input, output }) : undefined;
-  const ask = prompt ?? ((question: string) => terminal!.question(question));
+  const terminal = prompt === undefined ? createTerminalPrompt() : undefined;
+  const ask = prompt ?? terminal!.ask;
 
   try {
     for (const question of missingQuestions) {
@@ -122,6 +170,79 @@ export async function promptForMissingSetupOptions(
   }
 
   return resolved;
+}
+
+/**
+ * Reads answers from a readline interface line by line. Unlike readline's
+ * `question()`, this keeps lines that arrive before they are asked for (piped
+ * input delivers several lines at once) and fails clearly instead of hanging
+ * forever when the input ends before a question is answered. Without this,
+ * a closed stdin left the process exiting 0 without writing anything.
+ */
+export function createTerminalPrompt(
+  streams: { input: NodeJS.ReadableStream; output: NodeJS.WritableStream } = {
+    input,
+    output,
+  },
+): SetupPromptTerminal {
+  const terminal = createInterface(streams);
+  const pendingLines: string[] = [];
+  const waiting: Array<{
+    question: string;
+    resolve: (answer: string) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  let closed = false;
+
+  terminal.on("line", (line) => {
+    const waiter = waiting.shift();
+    if (waiter) {
+      waiter.resolve(line);
+    } else {
+      pendingLines.push(line);
+    }
+  });
+  terminal.once("close", () => {
+    closed = true;
+    for (const waiter of waiting.splice(0)) {
+      waiter.reject(inputClosedError(waiter.question));
+    }
+  });
+
+  return {
+    ask: (question) =>
+      new Promise<string>((resolve, reject) => {
+        if (closed) {
+          reject(inputClosedError(question));
+          return;
+        }
+
+        terminal.setPrompt(question);
+        terminal.prompt();
+
+        const bufferedLine = pendingLines.shift();
+        if (bufferedLine !== undefined) {
+          resolve(bufferedLine);
+          return;
+        }
+
+        waiting.push({ question, resolve, reject });
+      }),
+    close: () => {
+      terminal.close();
+    },
+  };
+}
+
+function inputClosedError(question: string): ConfigError {
+  const label = question.replace(/\s*\[.*\]:?\s*$/, "").trim();
+
+  return new ConfigError(
+    `Input ended before "${label}" was answered. Run setup in an interactive ` +
+      "terminal or pass every value as a flag (--config, --vault-path, " +
+      "--state-path, --default-project, --timezone).",
+    "setup-input-closed",
+  );
 }
 
 export async function createSetupConfig(
