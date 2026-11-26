@@ -10,6 +10,7 @@ import { addSetupSubcommand } from "./commands/setup.js";
 import { addConfigSubcommand } from "./commands/config.js";
 import { addProjectSubcommand } from "./commands/project.js";
 import { addChangeSetSubcommand } from "./commands/changeSet.js";
+import { addImportSubcommand } from "./commands/import.js";
 import { formatError, RuntimeError } from "../util/errors.js";
 
 // Resolves from both src/cli (tsx) and dist/cli (built output).
@@ -46,6 +47,7 @@ async function runCli(): Promise<void> {
   addConfigSubcommand(program);
   addProjectSubcommand(program);
   addChangeSetSubcommand(program);
+  addImportSubcommand(program);
 
   await program.parseAsync(process.argv);
 }

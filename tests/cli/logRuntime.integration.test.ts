@@ -13,6 +13,8 @@ import { renderChangeSetNote } from "../../src/changeSets/changeSetRenderer.js";
 import type { ChangeSet, ChangeSetSummary } from "../../src/consumers/ledger/ledgerTypes.js";
 import { renderProjectManifestNote } from "../../src/projects/projectManifest.js";
 import type { ProjectManifest } from "../../src/projects/projectTypes.js";
+import type { ImportResult } from "../../src/runtime/importStateJson.js";
+import { buildLegacyState } from "../helpers/legacyState.js";
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -160,5 +162,70 @@ describe("CLI on the event log", () => {
       code: 1,
       stderr: "ProjectAlreadyExistsError: Project already exists: demo\n",
     });
+  }, 120_000);
+});
+
+describe("engzero import state-json", () => {
+  it("imports a state.json, renders its notes, and does nothing the second time", async () => {
+    const { rootPath, vaultPath, run, json } = await createCliFixture();
+    const { state, vaultDir, ids } = await buildLegacyState();
+    tempDirs.push(vaultDir);
+    const source = join(rootPath, "old-state.json");
+    await writeFile(source, JSON.stringify(state, null, 2));
+
+    const first = await run(["import", "state-json", source]);
+    expect(first.stderr).toBe("");
+    expect(first.code).toBe(0);
+    expect(first.stdout).toContain(`Imported ${source} as import:state-json@alpha\n`);
+    expect(first.stdout).toContain("  source: 2 projects, 3 change sets, 16 events, 3 validations\n");
+    expect(first.stdout).toMatch(/ {2}written: \d+ entries \(1 lessons, 4 added to match state\)\n/);
+    expect(first.stdout).toContain("  notes: 5 written\n");
+    expect(first.stdout).not.toContain("MISMATCH");
+
+    // The imported change sets read back through the normal commands, and
+    // their notes are in this machine's vault.
+    const busy = await json<ChangeSet>("change-set", "show", ids.busy);
+    expect(busy).toMatchObject({
+      status: "validating",
+      plan: ["Map events to targets", "Write the round trip test", "Added by hand"],
+      // 13 events from the file and 3 entries added to match its state.
+      eventCount: 16,
+    });
+    await expect(readFile(join(vaultPath, busy.obsidianPath), "utf8")).resolves.toContain(
+      "took over the branch",
+    );
+    expect(await json<ChangeSetSummary[]>("change-set", "list")).toHaveLength(3);
+
+    const again = await json<ImportResult>("import", "state-json", source);
+    expect(again.report.written).toEqual({ entries: 0, lessons: 0, reconciled: 0 });
+    expect(again.report.mismatches).toEqual([]);
+    expect((await run(["import", "state-json", source])).stdout).toContain(
+      "  written: nothing new (already imported)\n",
+    );
+  }, 120_000);
+
+  it("names the machine the file came from when told", async () => {
+    const { rootPath, json } = await createCliFixture();
+    const { state, vaultDir } = await buildLegacyState();
+    tempDirs.push(vaultDir);
+    const source = join(rootPath, "laptop-state.json");
+    await writeFile(source, JSON.stringify(state));
+
+    const result = await json<ImportResult>("import", "state-json", source, "--host", "laptop");
+
+    expect(result.writer).toBe("import:state-json@laptop");
+  }, 120_000);
+
+  it("fails clearly for a missing file, and when state is not the event log", async () => {
+    const { rootPath, configPath, run } = await createCliFixture();
+
+    const missing = await run(["import", "state-json", join(rootPath, "nope.json")]);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toMatch(/^RuntimeError: Cannot read .*nope\.json: /);
+
+    await writeFile(configPath, stringify({ state: { type: "json", path: join(rootPath, "s.json") }, vaults: [] }));
+    const wrongStore = await run(["import", "state-json", join(rootPath, "nope.json")]);
+    expect(wrongStore.code).toBe(1);
+    expect(wrongStore.stderr).toContain('ConfigError: Importing needs the event log. Set state.type to "log"');
   }, 120_000);
 });

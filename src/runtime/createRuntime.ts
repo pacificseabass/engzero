@@ -12,10 +12,14 @@ import type {
   ProjectOperationsApi,
 } from "../consumers/ledger/operations.js";
 import { LogProjectOperations } from "../consumers/ledger/projectOperations.js";
-import { Engine } from "../engine/engine.js";
+import { Engine, type EngineOptions } from "../engine/engine.js";
 import { RuleRegistry } from "../engine/fold/rules.js";
 import { FsSegmentStore } from "../engine/segments/fsSegmentStore.js";
-import { type ResolveWriterOptions, resolveWriterIdentity } from "../engine/writer.js";
+import {
+  type ResolveWriterOptions,
+  type WriterIdentity,
+  resolveWriterIdentity,
+} from "../engine/writer.js";
 import { ProjectOperations } from "../projects/projectOperations.js";
 import { JsonStateStore } from "../state/jsonStateStore.js";
 import { VaultRegistry } from "../vaults/vaultRegistry.js";
@@ -59,6 +63,23 @@ export function logStatePaths(stateDir: string): {
   };
 }
 
+/** The event log engine for a state directory, writing as `writer`. Opens nothing yet. */
+export function createEngine(
+  stateDir: string,
+  writer: WriterIdentity,
+  options: Pick<EngineOptions, "captureCause" | "now"> = {},
+): Engine {
+  const paths = logStatePaths(stateDir);
+
+  return new Engine({
+    store: new FsSegmentStore({ root: paths.log, lockDir: paths.locks, host: writer.host }),
+    indexPath: paths.index,
+    rules: createRules(),
+    writer,
+    ...options,
+  });
+}
+
 /** Assemble services from normalized configuration without filesystem writes. */
 export function createRuntime(
   config: AgentRuntimeConfig,
@@ -67,14 +88,7 @@ export function createRuntime(
   const vaults = new VaultRegistry(config.vaults);
 
   if (config.state.type === "log") {
-    const writer = resolveWriterIdentity(options.writer);
-    const paths = logStatePaths(config.state.path);
-    const engine = new Engine({
-      store: new FsSegmentStore({ root: paths.log, lockDir: paths.locks, host: writer.host }),
-      indexPath: paths.index,
-      rules: createRules(),
-      writer,
-    });
+    const engine = createEngine(config.state.path, resolveWriterIdentity(options.writer));
     new LedgerNotes(engine, vaults).attach();
 
     return {
