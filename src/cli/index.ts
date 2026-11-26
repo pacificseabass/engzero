@@ -11,6 +11,8 @@ import { addConfigSubcommand } from "./commands/config.js";
 import { addProjectSubcommand } from "./commands/project.js";
 import { addChangeSetSubcommand } from "./commands/changeSet.js";
 import { addImportSubcommand } from "./commands/import.js";
+import { addIndexSubcommand } from "./commands/indexCommand.js";
+import { addLogSubcommand } from "./commands/log.js";
 import { formatError, RuntimeError } from "../util/errors.js";
 
 // Resolves from both src/cli (tsx) and dist/cli (built output).
@@ -48,6 +50,8 @@ async function runCli(): Promise<void> {
   addProjectSubcommand(program);
   addChangeSetSubcommand(program);
   addImportSubcommand(program);
+  addLogSubcommand(program);
+  addIndexSubcommand(program);
 
   await program.parseAsync(process.argv);
 }

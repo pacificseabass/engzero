@@ -229,3 +229,135 @@ describe("engzero import state-json", () => {
     expect(wrongStore.stderr).toContain('ConfigError: Importing needs the event log. Set state.type to "log"');
   }, 120_000);
 });
+
+describe("reading the event log from the CLI", () => {
+  async function seeded() {
+    const fixture = await createCliFixture();
+    await fixture.json("project", "init", "demo");
+    const created = await fixture.json<ChangeSet>(
+      "change-set", "create", "--project", "demo", "--goal", "Page me",
+    );
+    for (let index = 1; index <= 6; index += 1) {
+      await fixture.json("change-set", "event", created.id, "--message", `note ${index}`);
+    }
+
+    return { ...fixture, id: created.id };
+  }
+
+  it("shows the last events by default, and pages back with a cursor", async () => {
+    const { id, json, run } = await seeded();
+
+    const latest = await json<ChangeSet>("change-set", "show", id, "--last", "3");
+    expect(latest.events.map((event) => event.message)).toEqual(["note 4", "note 5", "note 6"]);
+    expect(latest.eventCount).toBe(7);
+    expect(latest.eventsCursor).toEqual(expect.any(String));
+
+    const older = await json<ChangeSet>(
+      "change-set", "show", id, "--last", "3", "--cursor", latest.eventsCursor as string,
+    );
+    expect(older.events.map((event) => event.message)).toEqual(["note 1", "note 2", "note 3"]);
+
+    const everything = await json<ChangeSet>("change-set", "show", id, "--all");
+    expect(everything.events).toHaveLength(7);
+    expect(everything.eventsCursor).toBeNull();
+
+    const human = await run(["change-set", "show", id, "--last", "2"]);
+    expect(human.stdout).toContain("  events: 7\n");
+    expect(human.stdout).toContain("\nEvents (2 of 7)\n");
+    expect(human.stdout).toMatch(/\[note\] note 6\nOlder events: --cursor \S+\n$/);
+
+    expect(await run(["change-set", "show", id, "--last", "zero"])).toMatchObject({
+      code: 1,
+      stderr: "RuntimeError: Invalid --last: zero. Expected a positive whole number.\n",
+    });
+  }, 120_000);
+
+  it("queries the log by change set, kind, text and writer", async () => {
+    const { id, json, run } = await seeded();
+    await json("change-set", "status", id, "executing");
+    type Page = { entries: Array<{ entry: { kind: string; body: { text?: string } }; flags: string[] }>; cursor: string | null };
+
+    const notes = await json<Page>("log", "query", "--change-set", id, "--kind", "note", "--limit", "4");
+    expect(notes.entries.map((item) => item.entry.body.text)).toEqual(["note 1", "note 2", "note 3", "note 4"]);
+    expect(notes.cursor).toEqual(expect.any(String));
+    const rest = await json<Page>(
+      "log", "query", "--change-set", id, "--kind", "note", "--limit", "4", "--cursor", notes.cursor as string,
+    );
+    expect(rest.entries.map((item) => item.entry.body.text)).toEqual(["note 5", "note 6"]);
+    expect(rest.cursor).toBeNull();
+
+    const last = await json<Page>("log", "query", "--last", "2");
+    expect(last.entries.map((item) => item.entry.kind)).toEqual(["note", "status_changed"]);
+    expect((await json<Page>("log", "query", "--text", "\"note 3\"")).entries).toHaveLength(1);
+    expect((await json<Page>("log", "query", "--flagged", "off-lifecycle")).entries).toHaveLength(1);
+    expect((await json<Page>("log", "query", "--host", "elsewhere")).entries).toEqual([]);
+    expect((await json<Page>("log", "query", "--session", "tester", "--limit", "100")).entries).toHaveLength(9);
+
+    const human = await run(["log", "query", "--flagged"]);
+    expect(human.stdout).toMatch(
+      /^\S+\t[0-9a-f]{20}\tcli:tester@alpha\tstatus_changed\tledger\/cs_\S+\/status\tStatus changed to executing {2}\(flagged: off-lifecycle\)\n$/,
+    );
+    expect((await run(["log", "query", "--host", "elsewhere"])).stdout).toBe("No entries found.\n");
+  }, 120_000);
+
+  it("rebuilds the index to the same answers after it is deleted", async () => {
+    const { id, statePath, json, run } = await seeded();
+    const before = await json<ChangeSet>("change-set", "show", id, "--all");
+
+    for (const suffix of ["", "-wal", "-shm"]) {
+      await rm(join(statePath, `index.sqlite${suffix}`), { force: true });
+    }
+    expect(await json<ChangeSet>("change-set", "show", id, "--all")).toEqual(before);
+
+    const rebuilt = await run(["index", "rebuild"]);
+    expect(rebuilt).toMatchObject({ code: 0, stdout: "Rebuilt index: 8 entries from 1 writers\n" });
+    expect(await json<ChangeSet>("change-set", "show", id, "--all")).toEqual(before);
+  }, 120_000);
+
+  it("reports state, flags and unrecognized kinds in doctor", async () => {
+    const { id, json, run, rootPath, statePath } = await seeded();
+    await json("change-set", "status", id, "executing");
+    const { state, vaultDir } = await buildLegacyState();
+    tempDirs.push(vaultDir);
+    const source = join(rootPath, "old-state.json");
+    await writeFile(source, JSON.stringify(state));
+    await run(["import", "state-json", source]);
+
+    const report = await run(["doctor", "--state-json", source]);
+    expect(report.code).toBe(0);
+    expect(report.stdout).toContain(`State: log at ${statePath}\n`);
+    expect(report.stdout).toContain("  writer: cli:tester@alpha\n");
+    expect(report.stdout).toMatch(/ {2}flagged entries: \d+ \(.*off-lifecycle 2.*\)\n/);
+    expect(report.stdout).toContain("  open conflicts: 0\n");
+    expect(report.stdout).toMatch(/ {2}imported from alpha on \S+: 3 change sets, 16 events, 3 validations/);
+    expect(report.stdout).toContain(
+      "  state.json check: ok (change sets 3/3, events 16/16, validations 3/3)\n",
+    );
+
+    // A file the log was not imported from does not match.
+    const other = structuredClone(state);
+    const [first] = Object.values(other.changeSets);
+    (first as { title: string }).title = "Edited after import";
+    const edited = join(rootPath, "edited-state.json");
+    await writeFile(edited, JSON.stringify(other));
+    const mismatch = await run(["doctor", "--state-json", edited]);
+    expect(mismatch.code).toBe(1);
+    expect(mismatch.stdout).toContain("state.json check: MISMATCH");
+    expect(mismatch.stdout).toMatch(/\n {4}cs_\S+: title\n/);
+  }, 120_000);
+
+  it("says so when a log command is run against a state.json store", async () => {
+    const { rootPath, configPath, run } = await createCliFixture();
+    await writeFile(configPath, stringify({ state: { type: "json", path: join(rootPath, "s.json") }, vaults: [] }));
+
+    for (const args of [["log", "query"], ["index", "rebuild"]]) {
+      const result = await run(args);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("ConfigError: This command needs the event log.");
+    }
+    const doctor = await run(["doctor"]);
+    expect(doctor.code).toBe(0);
+    expect(doctor.stdout).toContain("State: json at ");
+    expect(doctor.stdout).toContain("warning: State is a state.json file.");
+  }, 120_000);
+});

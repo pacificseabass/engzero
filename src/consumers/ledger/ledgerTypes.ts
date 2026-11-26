@@ -156,11 +156,13 @@ export type ChangeSetSummary = Omit<ChangeSetDoc, "links"> & {
  * A change set as callers see it: its folded state, plus a page of its
  * timeline and its validations.
  *
- * `eventCount` and `eventsCursor` are absent on the `state.json` backend,
- * which always returns the whole timeline.
+ * `eventCount`, `eventsCursor` and `validationCount` are absent on the
+ * `state.json` backend, which always returns everything.
  */
 export type ChangeSet = ChangeSetSummary & {
+  /** The most recent validations, oldest first. See `validationCount` for the total. */
   testsRun: ValidationRecord[];
+  validationCount?: number;
   /** The most recent events, oldest first. See `eventCount` for the total. */
   events: ChangeSetEvent[];
   eventCount?: number;

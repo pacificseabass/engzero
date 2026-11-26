@@ -8,7 +8,14 @@ import {
 import type { ProjectManifest } from "../../projects/projectTypes.js";
 import type { VaultRegistry } from "../../vaults/vaultRegistry.js";
 import { loadChangeSet } from "./changeSetView.js";
-import { LEDGER_PREFIX, PROJECT_PREFIX, parseLedgerTarget, projectTarget } from "./ledgerTypes.js";
+import {
+  type ChangeSetDoc,
+  LEDGER_PREFIX,
+  PROJECT_PREFIX,
+  changeSetKey,
+  parseLedgerTarget,
+  projectTarget,
+} from "./ledgerTypes.js";
 
 /**
  * Renders vault notes from the projection. Notes are a view of the log, never
@@ -72,13 +79,20 @@ export class LedgerNotes {
 
   /** Write a change set's note. Returns null when it cannot be placed in a vault yet. */
   async renderChangeSet(id: string): Promise<WriteNoteResult | null> {
-    const changeSet = await loadChangeSet(this.engine, id, { all: true });
-    if (changeSet === null || changeSet.obsidianPath === "") {
+    // Cheap checks first: loading a whole timeline to then find the note has
+    // nowhere to go would be wasted on every write.
+    const doc = await this.engine.doc<ChangeSetDoc>(changeSetKey(id));
+    if (doc === undefined || doc.obsidianPath === "") {
       return null;
     }
-    const project = await this.engine.doc<ProjectManifest>(projectTarget(changeSet.projectId));
-    if (project === undefined) {
-      // The project has not arrived yet. Its registration triggers a render.
+    const project = await this.engine.doc<ProjectManifest>(projectTarget(doc.projectId));
+    if (project === undefined || this.vaults.get(project.vaultNamespace) === null) {
+      // The project, or its vault, is not on this machine yet. The project's
+      // registration triggers a render when it arrives.
+      return null;
+    }
+    const changeSet = await loadChangeSet(this.engine, id, { all: true });
+    if (changeSet === null) {
       return null;
     }
 

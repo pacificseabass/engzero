@@ -107,17 +107,38 @@ export function addChangeSetSubcommand(program: Command): void {
 
   changeSet
     .command("show <id>")
-    .description("Show a change set")
+    .description("Show a change set with its most recent events")
+    .option("--last <count>", "How many of the most recent events to include", "20")
+    .option("--all", "Include the whole timeline")
+    .option("--cursor <cursor>", "Show the page of events before a previous page")
     .option("--json", "Print change set as JSON")
-    .action(async (id: string, options: JsonOption) => {
-      const found = await withRuntime(({ changeSets }) => changeSets.get(id));
+    .action(
+      async (
+        id: string,
+        options: JsonOption & { last: string; all?: boolean; cursor?: string },
+      ) => {
+        const last = parseCount(options.last, "--last");
+        const found = await withRuntime(async ({ changeSets }) => {
+          if (options.cursor === undefined) {
+            return changeSets.get(id, options.all === true ? { all: true } : { last });
+          }
+          // An older page: the same change set, with that page as its events.
+          const current = await changeSets.get(id, { last: 1 });
+          if (current === null) {
+            return null;
+          }
+          const page = await changeSets.events(id, { limit: last, cursor: options.cursor });
 
-      if (found === null) {
-        throw new ChangeSetNotFoundError(`Change set not found: ${id}`);
-      }
+          return { ...current, events: page.events, eventsCursor: page.cursor };
+        });
 
-      console.log(formatChangeSet(found, options));
-    });
+        if (found === null) {
+          throw new ChangeSetNotFoundError(`Change set not found: ${id}`);
+        }
+
+        console.log(formatChangeSet(found, options));
+      },
+    );
 
   changeSet
     .command("status <id> <status>")
@@ -228,6 +249,18 @@ export function addChangeSetSubcommand(program: Command): void {
     });
 }
 
+function parseCount(value: string, label: string): number {
+  const count = Number(value);
+  if (!Number.isInteger(count) || count < 1) {
+    throw new RuntimeError(
+      `Invalid ${label}: ${value}. Expected a positive whole number.`,
+      "invalid-count",
+    );
+  }
+
+  return count;
+}
+
 function parseChoice<T extends string>(
   value: string,
   allowed: readonly T[],
@@ -321,8 +354,8 @@ export function formatChangeSet(
   lines.push(
     `  plan items: ${changeSet.plan.length}`,
     `  files changed: ${changeSet.filesChanged.length}`,
-    `  validations: ${changeSet.testsRun.length}`,
-    `  events: ${changeSet.events.length}`,
+    `  validations: ${changeSet.validationCount ?? changeSet.testsRun.length}`,
+    `  events: ${changeSet.eventCount ?? changeSet.events.length}`,
     `  note: ${changeSet.obsidianPath}`,
   );
 
@@ -330,5 +363,31 @@ export function formatChangeSet(
     lines.push(`  review: ${changeSet.reviewSummary}`);
   }
 
+  // The event log pages the timeline. The state.json backend never did, and
+  // its output stays as it was.
+  if (changeSet.eventCount !== undefined) {
+    const links = Object.entries(changeSet.links ?? {});
+    if (links.length > 0) {
+      lines.push(`  links: ${links.map(([name, value]) => `${name}=${value}`).join(" ")}`);
+    }
+    lines.push(
+      "",
+      `Events (${changeSet.events.length} of ${changeSet.eventCount})`,
+      ...changeSet.events.map(formatEventLine),
+    );
+    if (typeof changeSet.eventsCursor === "string") {
+      lines.push(`Older events: --cursor ${changeSet.eventsCursor}`);
+    }
+  }
+
   return lines.join("\n");
+}
+
+function formatEventLine(event: ChangeSet["events"][number]): string {
+  const flags =
+    event.flags === undefined || event.flags.length === 0
+      ? ""
+      : `  (flagged: ${event.flags.join(", ")})`;
+
+  return `  ${event.timestamp} [${event.type}] ${event.message}${flags}`;
 }

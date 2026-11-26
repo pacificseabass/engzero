@@ -583,6 +583,65 @@ export function differingFields(
   );
 }
 
+export type StateJsonVerification = {
+  changeSets: { source: number; found: number };
+  events: { source: number; found: number };
+  validations: { source: number; found: number };
+  /** Change sets whose folded state differs from the file. */
+  mismatches: Array<{ changeSetId: string; fields: string[] }>;
+  ok: boolean;
+};
+
+/**
+ * Compare the log with the `state.json` it was imported from: that every
+ * change set, event and validation in the file is in the log, and that each
+ * change set folds to the state the file holds.
+ */
+export async function verifyStateJson(
+  engine: Engine,
+  state: AgentRuntimeState,
+): Promise<StateJsonVerification> {
+  const result: StateJsonVerification = {
+    changeSets: { source: 0, found: 0 },
+    events: { source: 0, found: 0 },
+    validations: { source: 0, found: 0 },
+    mismatches: [],
+    ok: true,
+  };
+
+  for (const changeSet of Object.values(state.changeSets)) {
+    const doc = await engine.doc<ChangeSetDoc>(changeSetKey(changeSet.id));
+    const events = await importedEvents(engine, changeSet.id);
+    const validations = await importedValidations(engine, changeSet.id);
+
+    result.changeSets.source += 1;
+    result.changeSets.found += doc === undefined ? 0 : 1;
+    result.events.source += changeSet.events.length;
+    result.events.found += new Set(
+      changeSet.events.map((event) => event.id).filter((id) => events.has(id)),
+    ).size;
+    result.validations.source += changeSet.testsRun.length;
+    result.validations.found += changeSet.testsRun.filter((validation) =>
+      validations.has(validation.id),
+    ).length;
+
+    const fields = differingFields(changeSet, doc);
+    if (fields.length > 0) {
+      result.mismatches.push({ changeSetId: changeSet.id, fields });
+    }
+  }
+
+  // Event ids can repeat within a change set, so found may be lower than
+  // source there without anything being missing. A field mismatch is the
+  // reliable sign of loss; the counts say where to look.
+  result.ok =
+    result.mismatches.length === 0 &&
+    result.changeSets.found === result.changeSets.source &&
+    result.validations.found === result.validations.source;
+
+  return result;
+}
+
 function parseJson(text: string): unknown {
   if (text.length === 0) {
     return undefined;

@@ -115,16 +115,23 @@ async function loadAllEvents(engine: Engine, changeSetId: string): Promise<Chang
   return events;
 }
 
-async function loadValidations(engine: Engine, changeSetId: string): Promise<ValidationRecord[]> {
+/** Validations of a change set, oldest first: all of them, or only the most recent. */
+async function loadValidations(
+  engine: Engine,
+  changeSetId: string,
+  last?: number,
+): Promise<ValidationRecord[]> {
+  const target = ledgerTarget(changeSetId, "validations");
+  if (last !== undefined) {
+    const page = await engine.query({ target, order: "desc", limit: last });
+
+    return page.entries.reverse().map(toValidation);
+  }
+
   const records: ValidationRecord[] = [];
   let cursor: string | undefined;
   do {
-    const page = await engine.query({
-      target: ledgerTarget(changeSetId, "validations"),
-      order: "asc",
-      limit: PAGE_SIZE,
-      cursor,
-    });
+    const page = await engine.query({ target, order: "asc", limit: PAGE_SIZE, cursor });
     records.push(...page.entries.map(toValidation));
     cursor = page.cursor ?? undefined;
   } while (cursor !== undefined);
@@ -146,18 +153,31 @@ export async function loadChangeSet(
     return null;
   }
 
-  const testsRun = await loadValidations(engine, changeSetId);
+  const validationCount = await engine.count({
+    target: ledgerTarget(changeSetId, "validations"),
+  });
   if (options.all === true) {
     const events = await loadAllEvents(engine, changeSetId);
 
-    return { ...doc, testsRun, events, eventCount: events.length, eventsCursor: null };
+    return {
+      ...doc,
+      testsRun: await loadValidations(engine, changeSetId),
+      validationCount,
+      events,
+      eventCount: events.length,
+      eventsCursor: null,
+    };
   }
 
-  const page = await loadEvents(engine, changeSetId, { limit: options.last });
+  // Both lists are capped, so the size of what is returned does not grow
+  // with the change set's history.
+  const last = options.last ?? DEFAULT_EVENT_LIMIT;
+  const page = await loadEvents(engine, changeSetId, { limit: last });
 
   return {
     ...doc,
-    testsRun,
+    testsRun: await loadValidations(engine, changeSetId, last),
+    validationCount,
     events: page.events,
     eventCount: page.total,
     eventsCursor: page.cursor,
