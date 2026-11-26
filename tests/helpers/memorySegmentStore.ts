@@ -38,7 +38,12 @@ export class MemorySegmentStore implements WritableSegmentStore {
       }
     });
 
-    return starts.slice(first).map((seqStart) => ({ writer, seqStart, open: false }));
+    return starts.slice(first).map((seqStart) => ({
+      writer,
+      seqStart,
+      open: false,
+      size: this.segments.get(writer)?.get(seqStart)?.length ?? 0,
+    }));
   }
 
   async read(ref: SegmentRef, fromOffset = 0): Promise<SegmentRead> {

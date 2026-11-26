@@ -193,4 +193,39 @@ describe("renderChangeSetNote", () => {
     expect(contents).not.toContain("_Pending._");
     expect(contents).toContain("Memory ledger bootstrap complete");
   });
+
+  it("puts conflict callouts first, and nothing when there are none", () => {
+    const conflict = (index: number) => ({
+      part: "status",
+      writer: `claude:s${index}@beta`,
+      value: "failed",
+      at: "2026-05-04T11:00:00.000Z",
+      over: { writer: "claude:s0@alpha", value: "planning" },
+    });
+
+    const clean = renderChangeSetNote(minimalChangeSet).contents;
+    expect(clean).not.toContain("[!warning]");
+    expect(renderChangeSetNote({ ...minimalChangeSet, conflicts: [] }).contents).toBe(clean);
+
+    const one = renderChangeSetNote({ ...minimalChangeSet, conflicts: [conflict(1)] }).contents;
+    expect(one).toContain(
+      [
+        "# Change Set: Bootstrap memory ledger",
+        "",
+        "> [!warning] Conflict on status",
+        "> `failed` by claude:s1@beta at 2026-05-04T11:00:00.000Z was written without seeing `planning` by claude:s0@alpha.",
+        "> Both are recorded, and `failed` is in effect. Write the status again to settle it.",
+        "",
+        "## Goal",
+      ].join("\n"),
+    );
+
+    // Past a handful, the note counts the rest instead of listing them all.
+    const many = renderChangeSetNote({
+      ...minimalChangeSet,
+      conflicts: Array.from({ length: 8 }, (_, index) => conflict(index + 1)),
+    }).contents;
+    expect(many.match(/\[!warning\] Conflict on status/g)).toHaveLength(5);
+    expect(many).toContain("> [!warning] More conflicts\n> 3 more open conflicts on this change set.");
+  });
 });

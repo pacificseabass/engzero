@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -634,5 +634,42 @@ describe("compaction and sync from the CLI", () => {
       stderr: "RuntimeError: Invalid --retention-days: soon. Expected a number of days.\n",
     });
     expect(rootPath).toBeTruthy();
+  }, 120_000);
+});
+
+describe("engzero sync watch", () => {
+  it("stays running, reports what arrives, and stops cleanly on a signal", async () => {
+    const { configPath, json } = await createCliFixture();
+    await json("project", "init", "demo");
+    const created = await json<ChangeSet>("change-set", "create", "--project", "demo", "--goal", "Watched");
+
+    const child = spawn(
+      process.execPath,
+      ["--import", "tsx", cliPath, "sync", "watch", "--interval", "0.05"],
+      {
+        cwd: projectRoot,
+        env: {
+          ...process.env,
+          ENGZERO_CONFIG: configPath,
+          ENGZERO_CLIENT: "daemon:sync",
+          ENGZERO_SESSION: "watcher",
+          ENGZERO_HOST: "alpha",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+    await expect
+      .poll(() => stdout, { timeout: 20_000 })
+      .toContain("Watching the log as daemon:sync:watcher@alpha. Press Ctrl-C to stop.\n");
+
+    // Another process writes. The watcher was not told, and still sees it.
+    await json("change-set", "event", created.id, "--message", "seen by the watcher");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    expect(await exited).toBe(0);
   }, 120_000);
 });

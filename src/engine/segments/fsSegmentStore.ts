@@ -162,9 +162,15 @@ export class FsSegmentStore implements WritableSegmentStore {
       }
     });
 
-    return files
-      .slice(first)
-      .map((file) => ({ writer, seqStart: file.seqStart, open: file.open }));
+    const refs: SegmentRef[] = [];
+    for (const file of files.slice(first)) {
+      const info = await statOrNull(join(this.writerDir(writer), file.name));
+      if (info !== null) {
+        refs.push({ writer, seqStart: file.seqStart, open: file.open, size: info.size });
+      }
+    }
+
+    return refs;
   }
 
   async read(ref: SegmentRef, fromOffset = 0): Promise<SegmentRead> {
@@ -688,7 +694,12 @@ function toLine(entry: Entry): string {
 function parseSegment(buffer: Buffer, fromOffset: number): SegmentRead {
   const end = buffer.lastIndexOf(NEWLINE) + 1;
   if (end <= fromOffset) {
-    return { entries: [], nextOffset: fromOffset, damaged: 0 };
+    return {
+      entries: [],
+      nextOffset: fromOffset,
+      damaged: 0,
+      partial: buffer.byteLength > fromOffset,
+    };
   }
 
   const entries: Entry[] = [];
@@ -704,7 +715,7 @@ function parseSegment(buffer: Buffer, fromOffset: number): SegmentRead {
     }
   }
 
-  return { entries, nextOffset: end, damaged };
+  return { entries, nextOffset: end, damaged, partial: end < buffer.byteLength };
 }
 
 type SnapshotHeader = Omit<Snapshot, "state" | "entries" | "bloom">;

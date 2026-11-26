@@ -3,6 +3,7 @@ import type { ProjectedEntry } from "../../engine/projection/queries.js";
 import { entryTime } from "./ledgerRules.js";
 import {
   type ChangeSet,
+  type ChangeSetConflict,
   type ChangeSetDoc,
   type ChangeSetEvent,
   type ValidationRecord,
@@ -156,6 +157,8 @@ export async function loadChangeSet(
   const validationCount = await engine.count({
     target: ledgerTarget(changeSetId, "validations"),
   });
+  const found = await loadConflicts(engine, changeSetId);
+  const conflicts = found.length === 0 ? {} : { conflicts: found };
   if (options.all === true) {
     const events = await loadAllEvents(engine, changeSetId);
 
@@ -166,6 +169,7 @@ export async function loadChangeSet(
       events,
       eventCount: events.length,
       eventsCursor: null,
+      ...conflicts,
     };
   }
 
@@ -181,7 +185,53 @@ export async function loadChangeSet(
     events: page.events,
     eventCount: page.total,
     eventsCursor: page.cursor,
+    ...conflicts,
   };
+}
+
+/** What a status or meta entry set, in a few words. */
+function describeWrite(entry: ProjectedEntry["entry"]): string {
+  if (typeof entry.body.status === "string") {
+    return entry.body.status;
+  }
+
+  return typeof entry.body.text === "string" && entry.body.text.length > 0
+    ? entry.body.text
+    : entry.kind;
+}
+
+/** Open conflicts on a change set, oldest first. */
+async function loadConflicts(engine: Engine, changeSetId: string): Promise<ChangeSetConflict[]> {
+  const open = await engine.conflicts({
+    prefix: `${changeSetKey(changeSetId)}/`,
+    openOnly: true,
+  });
+  const conflicts: ChangeSetConflict[] = [];
+  for (const conflict of open) {
+    const winner = await engine.entry(conflict.entryId);
+    if (winner === null) {
+      continue;
+    }
+    const over = conflict.actualHead === null ? null : await engine.entry(conflict.actualHead);
+    conflicts.push({
+      part: conflict.target.slice(conflict.target.lastIndexOf("/") + 1),
+      entryId: winner.entry.id,
+      writer: winner.entry.writer,
+      value: describeWrite(winner.entry),
+      at: entryTime(winner.entry),
+      ...(over === null
+        ? {}
+        : {
+            over: {
+              entryId: over.entry.id,
+              writer: over.entry.writer,
+              value: describeWrite(over.entry),
+            },
+          }),
+    });
+  }
+
+  return conflicts.sort((a, b) => a.at.localeCompare(b.at) || a.entryId.localeCompare(b.entryId));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

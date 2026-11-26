@@ -147,6 +147,23 @@ export type ValidationRecord = {
   logPath?: string;
 };
 
+/**
+ * Two writes to the same part of a change set, made without seeing each
+ * other. Both are in the log. The one that orders later is in effect until
+ * someone writes that part again.
+ */
+export type ChangeSetConflict = {
+  /** The part written twice: `status` or `meta`. */
+  part: string;
+  /** The write in effect. */
+  entryId: string;
+  writer: string;
+  value: string;
+  at: string;
+  /** The write it was applied over without having seen it. */
+  over?: { entryId: string; writer: string; value: string };
+};
+
 /** A change set without its timeline. What `list` returns. */
 export type ChangeSetSummary = Omit<ChangeSetDoc, "links"> & {
   /** Absent on the `state.json` backend. */
@@ -169,6 +186,8 @@ export type ChangeSet = ChangeSetSummary & {
   eventCount?: number;
   /** Pass to `events()` to read the page before `events`. Null at the start. */
   eventsCursor?: string | null;
+  /** Unsettled conflicts. Absent when there are none. */
+  conflicts?: ChangeSetConflict[];
 };
 
 export const LEDGER_PREFIX = "ledger";

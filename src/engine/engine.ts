@@ -496,6 +496,14 @@ export class Engine {
     };
   }
 
+  /**
+   * Close segments left open by processes on this machine that are gone, so
+   * their last entries become visible to other machines.
+   */
+  async tidy(idleMs: number): Promise<number> {
+    return (await this.store.closeIdleSegments?.(idleMs)) ?? 0;
+  }
+
   /** Whether this engine has opened anything. Closing an unused one should stay free. */
   wasUsed(): boolean {
     return this.ready !== null;
@@ -578,7 +586,9 @@ export class Engine {
       }
       for (const ref of await this.store.listSegments(writer)) {
         const known = progress.get(progressKey(writer, ref.seqStart));
-        if (known?.closed === true) {
+        // A closed segment read to its end never changes. One that has grown
+        // since was only partly delivered when it was first read.
+        if (known?.closed === true && (ref.size === undefined || ref.size <= known.nextOffset)) {
           continue;
         }
         const read = await this.store.read(ref, known?.nextOffset ?? 0);
@@ -588,7 +598,9 @@ export class Engine {
           writer,
           seqStart: ref.seqStart,
           nextOffset: read.nextOffset,
-          closed: !ref.open,
+          // A file that stops mid-line is still arriving, whatever its name
+          // says. Keeping it open here means it is looked at again.
+          closed: !ref.open && read.partial !== true,
         });
       }
       seenStamps.set(writer, stamp);
@@ -697,7 +709,12 @@ export class Engine {
         }
         const read = await this.store.read(ref);
         entries.push(...read.entries.filter((entry) => entry.seq > covered));
-        progress.push({ writer, seqStart: ref.seqStart, nextOffset: read.nextOffset, closed });
+        progress.push({
+          writer,
+          seqStart: ref.seqStart,
+          nextOffset: read.nextOffset,
+          closed: closed && read.partial !== true,
+        });
       }
     }
 

@@ -107,6 +107,20 @@ state:
     retention_days: 30
 ```
 
+### More than one machine
+
+Every machine keeps the whole log, and replication is copying files: share the
+`log/` directory with Syncthing (or anything else that copies files and
+propagates deletions) and each machine folds in what the others wrote. Work
+continues offline, and a machine that was away for weeks rejoins without loss.
+See [docs/sync-syncthing.md](docs/sync-syncthing.md) for setup and what to
+expect.
+
+```sh
+engzero sync watch      # stay running and fold in changes as they arrive
+engzero sync status
+```
+
 ### Leases
 
 Ownership of a branch, a change set or anything else with a name is recorded

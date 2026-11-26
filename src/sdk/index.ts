@@ -19,8 +19,14 @@ import type {
 import { type Entry, prefixOf } from "../engine/entry.js";
 import type { Head } from "../engine/fold/rules.js";
 import { scopeOf } from "../engine/projection/projection.js";
+import { Syncer } from "../engine/sync/syncer.js";
 import type { EntryPage, EntryQuery, ProjectedEntry } from "../engine/projection/queries.js";
-import { type Runtime, createRuntime, retentionMs } from "../runtime/createRuntime.js";
+import {
+  type Runtime,
+  createRuntime,
+  logStatePaths,
+  retentionMs,
+} from "../runtime/createRuntime.js";
 import { ConfigError, RuntimeError } from "../util/errors.js";
 
 export type OpenOptions = {
@@ -98,6 +104,16 @@ export type Engzero = {
   compact(options?: { retentionDays?: number; keepSegments?: boolean }): Promise<CompactResult>;
   /** How far this machine's index is behind the log directory. */
   status(): Promise<SyncStatus>;
+  /**
+   * Keep in step with the log directory until the returned function is
+   * called: fold in what arrives by file sync as it arrives, and close
+   * segments left open by processes that are gone.
+   */
+  watch(options?: {
+    intervalMs?: number;
+    onSync?: (result: SyncResult) => void;
+    onError?: (error: unknown) => void;
+  }): () => Promise<void>;
   /** Throw the SQLite index away and fold the whole log again. Returns the counters. */
   rebuildIndex(): Promise<Record<string, number>>;
   changeSets: ChangeSetOperations;
@@ -154,12 +170,11 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
   };
 
   const subscribers = new Set<() => void>();
-  let poller: NodeJS.Timeout | null = null;
+  const watchers = new Set<Syncer>();
+  let poller: Syncer | null = null;
   const stopPolling = () => {
-    if (poller !== null) {
-      clearInterval(poller);
-      poller = null;
-    }
+    void poller?.stop();
+    poller = null;
   };
 
   return {
@@ -203,13 +218,8 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
       // Writes by other processes do not pass through this engine, so they
       // are looked for on a timer while anyone is listening.
       if (poller === null) {
-        poller = setInterval(() => {
-          void engine()
-            .sync()
-            .then(() => engine().poll())
-            .catch(() => undefined);
-        }, pollMs);
-        poller.unref();
+        poller = new Syncer(engine(), { intervalMs: pollMs, idleCloseMs: 0 });
+        poller.start();
       }
 
       return unsubscribe;
@@ -248,6 +258,19 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
         keepSegments: compactOptions.keepSegments,
       }),
     status: () => engine().status(),
+    watch: (watchOptions = {}) => {
+      const syncer = new Syncer(engine(), {
+        ...watchOptions,
+        watchDir: logStatePaths(runtime.config.state.path).log,
+      });
+      watchers.add(syncer);
+      syncer.start();
+
+      return async () => {
+        watchers.delete(syncer);
+        await syncer.stop();
+      };
+    },
     rebuildIndex: async () => {
       await engine().rebuild();
 
@@ -260,6 +283,8 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
         unsubscribe();
       }
       stopPolling();
+      await Promise.all([...watchers].map((syncer) => syncer.stop()));
+      watchers.clear();
       await runtime.close();
     },
   };

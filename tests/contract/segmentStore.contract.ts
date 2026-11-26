@@ -44,10 +44,14 @@ export function describeSegmentStoreContract(
       await store.write(B, 1, run(B, 1, 2));
 
       expect(await store.listWriters()).toEqual([A, B]);
-      expect(await store.listSegments(A)).toEqual([
+      expect(await store.listSegments(A)).toMatchObject([
         { writer: A, seqStart: 1, open: false },
         { writer: A, seqStart: 4, open: false },
       ]);
+      // A listing says how much there is to read in each segment.
+      for (const ref of await store.listSegments(A)) {
+        expect(ref.size).toBe((await store.read(ref)).nextOffset);
+      }
       expect((await store.read({ writer: A, seqStart: 4, open: false })).entries).toEqual(
         run(A, 4, 6),
       );

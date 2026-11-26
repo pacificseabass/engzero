@@ -27,6 +27,17 @@ type RenderableModelTrace = {
   summary?: string;
 };
 
+type RenderableConflict = {
+  part: string;
+  writer: string;
+  value: string;
+  at: string;
+  over?: { writer: string; value: string };
+};
+
+/** Above this many, the note shows the first few and counts the rest. */
+const CONFLICT_CALLOUT_LIMIT = 5;
+
 /**
  * What the note needs from a change set. Kinds and statuses are open strings,
  * so both the `state.json` change set and the one folded from the log fit.
@@ -51,6 +62,7 @@ export type RenderableChangeSet = {
   rollbackNotes?: string;
   memoryUpdates: MemoryUpdateRef[];
   modelTrace?: RenderableModelTrace;
+  conflicts?: RenderableConflict[];
 };
 
 export function renderChangeSetTemplate(changeSet: RenderableChangeSet): string {
@@ -69,6 +81,7 @@ export function renderChangeSetTemplate(changeSet: RenderableChangeSet): string 
   const body = [
     `# Change Set: ${changeSet.title}`,
     "",
+    ...formatConflicts(changeSet.conflicts ?? []),
     "## Goal",
     "",
     changeSet.goal,
@@ -124,6 +137,39 @@ export function renderChangeSetTemplate(changeSet: RenderableChangeSet): string 
   ];
 
   return `${frontMatter}\n${body.join("\n")}`;
+}
+
+/**
+ * One callout per conflict, placed first so it is seen. Nothing is rendered
+ * when there are none, which keeps every other note exactly as it was.
+ */
+function formatConflicts(conflicts: RenderableConflict[]): string[] {
+  if (conflicts.length === 0) {
+    return [];
+  }
+  const lines: string[] = [];
+  for (const conflict of conflicts.slice(0, CONFLICT_CALLOUT_LIMIT)) {
+    const over =
+      conflict.over === undefined
+        ? "an earlier write"
+        : `\`${conflict.over.value}\` by ${conflict.over.writer}`;
+    lines.push(
+      `> [!warning] Conflict on ${conflict.part}`,
+      `> \`${conflict.value}\` by ${conflict.writer} at ${conflict.at} was written without seeing ${over}.`,
+      `> Both are recorded, and \`${conflict.value}\` is in effect. Write the ${conflict.part} again to settle it.`,
+      "",
+    );
+  }
+  const rest = conflicts.length - CONFLICT_CALLOUT_LIMIT;
+  if (rest > 0) {
+    lines.push(
+      "> [!warning] More conflicts",
+      `> ${rest} more open conflict${rest === 1 ? "" : "s"} on this change set.`,
+      "",
+    );
+  }
+
+  return lines;
 }
 
 function list(items: string[], emptyMessage: string): string[] {

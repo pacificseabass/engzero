@@ -236,7 +236,7 @@ describe("FsSegmentStore recovery", () => {
     const [ref] = await store.listSegments(A);
     await store.close();
 
-    expect(ref).toEqual({ writer: A, seqStart: 1, open: true });
+    expect(ref).toMatchObject({ writer: A, seqStart: 1, open: true });
     expect((await store.read(ref as NonNullable<typeof ref>)).entries).toHaveLength(1);
   });
 
@@ -274,9 +274,10 @@ describe("FsSegmentStore and other machines", () => {
     await writeFile(join(dir, "00000002.ndjson.open"), line(2));
 
     expect(await store.listWriters()).toEqual([remote]);
-    expect(await store.listSegments(remote)).toEqual([
+    expect(await store.listSegments(remote)).toMatchObject([
       { writer: remote, seqStart: 1, open: false },
     ]);
+    expect(await store.listSegments(remote)).toHaveLength(1);
     expect(await store.closeIdleSegments(0)).toBe(0);
   });
 });

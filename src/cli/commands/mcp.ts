@@ -24,6 +24,12 @@ export function addMcpSubcommand(program: Command): void {
       const handle = serveStdio(() => createMcpServer(ez, config), {
         onerror: (error) => console.error(`engzero mcp: ${error.message}`),
       });
+      // A session can run for hours. Keep it in step with what other
+      // machines write, so its notes and its view of leases stay current.
+      const stopWatching =
+        config.state.type === "log"
+          ? ez.watch({ onError: (error) => console.error(`engzero mcp: sync failed: ${String(error)}`) })
+          : async () => undefined;
 
       let closing = false;
       const shutdown = async () => {
@@ -31,6 +37,7 @@ export function addMcpSubcommand(program: Command): void {
           return;
         }
         closing = true;
+        await stopWatching().catch(() => undefined);
         await handle.close().catch(() => undefined);
         // Closes the writer's segment, which is what lets other machines
         // read this session's last entries.

@@ -7,6 +7,12 @@ export type SegmentRef = {
   seqStart: number;
   /** Still being appended to by its writer. Readers on other machines skip these. */
   open: boolean;
+  /**
+   * How much there is to read, in the units `nextOffset` counts. Set by
+   * listings. A reader that stopped at a lower offset has more to read, which
+   * is how a file that was only partly delivered is picked up again.
+   */
+  size?: number;
 };
 
 export type { SnapshotRef } from "../snapshot.js";
@@ -20,6 +26,11 @@ export type SegmentRead = {
   nextOffset: number;
   /** Complete lines that could not be read as entries and were skipped. */
   damaged: number;
+  /**
+   * True when the segment ends in a line with no newline: a write, or a
+   * copy, that had not finished. There is more to come.
+   */
+  partial?: boolean;
 };
 
 /**
@@ -67,4 +78,9 @@ export interface WritableSegmentStore extends SegmentStore {
   closeWriter(writer: WriterId): Promise<void>;
   /** Flush and close everything this process has open. */
   close(): Promise<void>;
+  /**
+   * Close segments on this machine that nobody has written to for `idleMs`,
+   * such as those of a process that was killed. Returns how many.
+   */
+  closeIdleSegments?(idleMs: number): Promise<number>;
 }

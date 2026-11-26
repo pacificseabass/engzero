@@ -1,7 +1,8 @@
 import { type Command } from "commander";
 
 import type { CompactResult, SyncResult, SyncStatus } from "../../engine/engine.js";
-import { RuntimeError } from "../../util/errors.js";
+import { openEngzero } from "../../sdk/index.js";
+import { RuntimeError, formatError } from "../../util/errors.js";
 import { withEngzero } from "../runtime.js";
 
 type JsonOption = { json?: boolean };
@@ -43,6 +44,34 @@ export function addSyncSubcommands(program: Command): void {
       const result = await withEngzero((ez) => ez.sync());
 
       console.log(options.json ? JSON.stringify(result, null, 2) : formatSyncResult(result));
+    });
+
+  sync
+    .command("watch")
+    .description("Stay running and fold in changes as file sync delivers them")
+    .option("--interval <seconds>", "How often to look when nothing is seen to change", "2")
+    .action(async (options: { interval: string }) => {
+      const seconds = Number(options.interval);
+      if (!Number.isFinite(seconds) || seconds <= 0) {
+        throw new RuntimeError(
+          `Invalid --interval: ${options.interval}. Expected a number of seconds above zero.`,
+          "invalid-interval",
+        );
+      }
+      const ez = await openEngzero();
+      const stop = ez.watch({
+        intervalMs: Math.round(seconds * 1000),
+        onSync: (result) => console.log(formatSyncResult(result)),
+        onError: (error) => console.error(`sync failed: ${formatError(error)}`),
+      });
+      console.log(`Watching the log as ${ez.writer}. Press Ctrl-C to stop.`);
+
+      await new Promise<void>((resolve) => {
+        process.once("SIGINT", resolve);
+        process.once("SIGTERM", resolve);
+      });
+      await stop();
+      await ez.close();
     });
 
   sync

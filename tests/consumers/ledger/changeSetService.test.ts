@@ -378,3 +378,50 @@ describe("ChangeSetService.list (event log)", () => {
     ).resolves.toEqual([]);
   });
 });
+
+describe("conflicts in the change-set view and note", () => {
+  it("shows two status changes made without seeing each other as one callout", async () => {
+    const fixture = await createFixture();
+    const { vault, changeSets: service, engine } = fixture;
+    const created = await service.create({ projectId: "agent-runtime", goal: "Contested", source: "cli" });
+    await service.setStatus(created.id, "planning");
+    const planning = (await engine.head(`ledger/${created.id}/status`))?.entryId as string;
+    // A second writer sets the status from the state it saw before that.
+    const other = fixture.open({ session: "s2" });
+    const stale = await other.engine.emit({
+      target: `ledger/${created.id}/status`,
+      kind: "status_changed",
+      base: null,
+      body: { text: "Status changed to failed", status: "failed" },
+    });
+
+    const shown = await service.get(created.id);
+    expect(shown?.status).toBe("failed");
+    expect(shown?.conflicts).toEqual([
+      {
+        part: "status",
+        entryId: stale.entry.id,
+        writer: "test:s2@alpha",
+        value: "failed",
+        at: stale.entry.ts,
+        over: { entryId: planning, writer: "test:s1@alpha", value: "planning" },
+      },
+    ]);
+    const note = await readFile(join(vault.rootPath, created.obsidianPath), "utf8");
+    expect(note).toContain(
+      [
+        "> [!warning] Conflict on status",
+        `> \`failed\` by test:s2@alpha at ${stale.entry.ts} was written without seeing \`planning\` by test:s1@alpha.`,
+        "> Both are recorded, and `failed` is in effect. Write the status again to settle it.",
+      ].join("\n"),
+    );
+    expect(note.match(/\[!warning\]/g)).toHaveLength(1);
+
+    // A write made on top of the current head settles it.
+    const settled = await service.setStatus(created.id, "planning");
+    expect(settled.conflicts).toBeUndefined();
+    expect(await readFile(join(vault.rootPath, created.obsidianPath), "utf8")).not.toContain(
+      "[!warning]",
+    );
+  });
+});

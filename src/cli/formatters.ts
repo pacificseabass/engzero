@@ -103,6 +103,16 @@ export function formatChangeSet(changeSet: ChangeSet, options: JsonOption = {}):
     if (links.length > 0) {
       lines.push(`  links: ${links.map(([name, value]) => `${name}=${value}`).join(" ")}`);
     }
+    for (const conflict of changeSet.conflicts ?? []) {
+      const over =
+        conflict.over === undefined
+          ? "an earlier write"
+          : `${conflict.over.value} by ${conflict.over.writer}`;
+      lines.push(
+        `  conflict on ${conflict.part}: ${conflict.value} by ${conflict.writer}, ` +
+          `written without seeing ${over}`,
+      );
+    }
     lines.push(
       "",
       `Events (${changeSet.events.length} of ${changeSet.eventCount})`,
