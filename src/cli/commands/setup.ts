@@ -9,13 +9,18 @@ import { type Command } from "commander";
 
 import {
   getDefaultConfigPath,
+  getDefaultLogStatePath,
   getDefaultStatePath,
 } from "../../config/defaultConfig.js";
 import { ConfigError, isNodeError } from "../../util/errors.js";
 
+export type SetupStateType = "json" | "log";
+
 export type SetupConfigOptions = {
   configPath?: string;
   vaultPath?: string;
+  /** `json` for a single state.json file, `log` for the event log. */
+  stateType?: string;
   statePath?: string;
   defaultProjectId?: string;
   timezone?: string;
@@ -45,7 +50,12 @@ export function addSetupSubcommand(program: Command): void {
     .description("Create an initial engzero config file")
     .option("--config <path>", "Config path to create")
     .option("--vault-path <path>", "Agent vault root path")
-    .option("--state-path <path>", "JSON state store path")
+    .option(
+      "--state-type <type>",
+      "State store: json (one state.json file) or log (the event log)",
+      "json",
+    )
+    .option("--state-path <path>", "State file for json, state directory for log")
     .option("--default-project <id>", "Default project id")
     .option("--timezone <timezone>", "Agent timezone")
     .option("--force", "Overwrite an existing config file")
@@ -76,7 +86,7 @@ export async function promptForMissingSetupOptions(
     {
       key: "statePath",
       label: "State path",
-      defaultValue: toHomeRelative(getDefaultStatePath(homeDir), homeDir),
+      defaultValue: defaultStatePath(parseStateType(options.stateType), homeDir),
     },
     {
       key: "defaultProjectId",
@@ -122,9 +132,11 @@ export async function createSetupConfig(
     options.configPath ?? getDefaultConfigPath(homeDir),
     homeDir,
   );
+  const stateType = parseStateType(options.stateType);
   const contents = renderSetupConfig({
     vaultPath: options.vaultPath ?? "~/Obsidian/agent-vault",
-    statePath: options.statePath ?? toHomeRelative(getDefaultStatePath(homeDir), homeDir),
+    stateType,
+    statePath: options.statePath ?? defaultStatePath(stateType, homeDir),
     defaultProjectId: options.defaultProjectId ?? "agent-runtime",
     timezone:
       options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -188,6 +200,7 @@ export async function createSetupConfig(
 
 type RenderSetupConfigInput = {
   vaultPath: string;
+  stateType?: SetupStateType;
   statePath: string;
   defaultProjectId: string;
   timezone: string;
@@ -200,7 +213,7 @@ export function renderSetupConfig(input: RenderSetupConfigInput): string {
     `  timezone: ${quoteYamlString(input.timezone)}`,
     "",
     "state:",
-    '  type: "json"',
+    `  type: ${quoteYamlString(input.stateType ?? "json")}`,
     `  path: ${quoteYamlString(input.statePath)}`,
     "",
     "vaults:",
@@ -216,6 +229,25 @@ export function renderSetupConfig(input: RenderSetupConfigInput): string {
     `  default_project_id: ${quoteYamlString(input.defaultProjectId)}`,
     "",
   ].join("\n");
+}
+
+function parseStateType(value: string | undefined): SetupStateType {
+  if (value === undefined || value === "json" || value === "log") {
+    return value ?? "json";
+  }
+
+  throw new ConfigError(
+    `Unsupported state type "${value}". Expected json or log.`,
+    "invalid-state-type",
+  );
+}
+
+/** The event log keeps a directory; the JSON store keeps one file inside it. */
+function defaultStatePath(stateType: SetupStateType, homeDir: string): string {
+  return toHomeRelative(
+    stateType === "log" ? getDefaultLogStatePath(homeDir) : getDefaultStatePath(homeDir),
+    homeDir,
+  );
 }
 
 function resolveUserPath(path: string, homeDir: string): string {

@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { loadConfig } from "../../../src/config/loadConfig.js";
+
 import {
   createSetupConfig,
   promptForMissingSetupOptions,
@@ -62,6 +64,18 @@ describe("renderSetupConfig", () => {
         "",
       ].join("\n"),
     );
+  });
+
+  it("renders the event log as the state store when asked", () => {
+    const config = renderSetupConfig({
+      vaultPath: "~/vault",
+      stateType: "log",
+      statePath: "~/.local/share/engzero",
+      defaultProjectId: "agent-runtime",
+      timezone: "UTC",
+    });
+
+    expect(config).toContain(['state:', '  type: "log"', '  path: "~/.local/share/engzero"'].join("\n"));
   });
 });
 
@@ -241,6 +255,33 @@ describe("promptForMissingSetupOptions", () => {
       homeDir,
     });
     expect(options.timezone).toEqual(expect.any(String));
+  });
+
+  it("offers a state directory, not a state.json, when the event log is chosen", async () => {
+    const homeDir = await createTempDir();
+    const options = await promptForMissingSetupOptions(
+      { homeDir, stateType: "log" },
+      async () => "",
+    );
+    const result = await createSetupConfig({ ...options, timezone: "UTC" });
+
+    expect(options.statePath).toBe("~/.local/share/engzero");
+    expect(await readFile(result.configPath, "utf8")).toContain(
+      ['state:', '  type: "log"', '  path: "~/.local/share/engzero"'].join("\n"),
+    );
+    // What it writes loads as an event log config.
+    expect((await loadConfig({ path: result.configPath, homeDir })).state).toEqual({
+      type: "log",
+      path: join(homeDir, ".local", "share", "engzero"),
+    });
+  });
+
+  it("rejects a state type it does not know", async () => {
+    const homeDir = await createTempDir();
+
+    await expect(createSetupConfig({ homeDir, stateType: "sqlite" })).rejects.toThrow(
+      'Unsupported state type "sqlite". Expected json or log.',
+    );
   });
 
   it("does not prompt when all values are provided", async () => {

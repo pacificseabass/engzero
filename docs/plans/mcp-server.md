@@ -1,6 +1,20 @@
 # Plan: engzero MCP server
 
-Status: proposed (2026-10-09)
+Status: implemented on the event log (2026-11-25). See `docs/plans/event-log.md`, step
+M1b.3. Two decisions below were written against the `state.json` store and changed:
+
+- **Process model.** The server holds one runtime for its lifetime instead of building
+  the services on every call. The runtime owns the session's writer id, and a retried
+  write is only recognized when it comes from the same writer.
+- **Handler mutex.** Not needed. The engine serializes its own writes and there is no
+  load, mutate, save cycle to race.
+
+`change_set_set_status` no longer fails on a transition outside the lifecycle. It
+returns the flag in `structuredContent`. The log tools (`log_query`, `log_read`,
+`log_history`, `log_emit`, `log_revert`) were added. Resources and `.mcp.json` from
+Phase 2 are not done.
+
+Original status: proposed (2026-10-09)
 
 The MCP server is the remaining in-progress piece of MVP 1. The CLI is already a thin
 wrapper over service classes, and CONTRIBUTING.md states that the same services should

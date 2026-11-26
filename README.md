@@ -46,6 +46,78 @@ Config lives at `~/.config/engzero/config.yaml`; state defaults to
 `~/.local/share/engzero/state.json`. Use `engzero --help` or
 `engzero change-set --help` to explore more commands.
 
+## Event log (opt-in)
+
+State can live in an append-only event log instead of a single `state.json`. A
+write then costs one entry, not a rewrite of the file. Every entry records who
+wrote it and from where, reads are paged, and nothing is refused: an unknown
+event kind or an out-of-order status change is recorded and flagged.
+
+Opt in by setting the state store in `~/.config/engzero/config.yaml`, or pass
+`--state-type log` to `engzero setup` on a new install:
+
+```yaml
+state:
+  type: "log"
+  path: "~/.local/share/engzero"
+```
+
+The directory holds `log/` (the entries, and the only part meant to be synced
+between machines), `index.sqlite` (a local index that can be deleted and is
+rebuilt from the log) and `locks/`. The event log needs Node 24.
+
+Bring an existing `state.json` across once. Running it again writes nothing:
+
+```sh
+engzero import state-json ~/.local/share/engzero/state.json
+engzero doctor --state-json ~/.local/share/engzero/state.json
+```
+
+Reading is paged, so a long change set no longer returns its whole history:
+
+```sh
+engzero change-set show <id>                 # the last 20 events
+engzero change-set show <id> --last 5
+engzero log query --change-set <id> --kind decision
+engzero log query --pr 8912 --last 20        # one pull request, across change sets
+engzero index rebuild                        # throw the index away and refold
+```
+
+### Writing without shell quoting
+
+Text passed as a shell argument is at the mercy of the shell. Every mutating
+command also reads its values as one JSON object on stdin, which is the
+recommended way to pass anything longer than a word:
+
+```sh
+echo '{"message": "He said \"no\" and $HOME stayed as written", "type": "decision"}' \
+  | engzero change-set event <id> --json-stdin
+```
+
+Add `"idemKey"` to make a retry a no-op, and `"cause": {"actionTs": "..."}` to
+record when something happened if that is not now. `engzero doctor` counts
+entries whose text looks mangled by a shell.
+
+### MCP server
+
+The same operations are available to an agent as tools over stdio. This is the
+primary write path for agents: values travel as values, and each session
+writes as one identified writer.
+
+```sh
+claude mcp add engzero -- engzero mcp serve
+```
+
+### Library
+
+```ts
+import { openEngzero } from "engzero";
+
+const ez = await openEngzero({ client: "daemon:sync", session: "nightly" });
+await ez.changeSets.appendEvent(id, { type: "note", message: "pushed" });
+await ez.close();
+```
+
 ## File safety
 
 Vault writes reject symlinks in note paths and files with multiple hard links.
@@ -54,7 +126,8 @@ directories under trusted ownership: these checks are not an operating-system
 sandbox against another process concurrently replacing directories.
 
 On POSIX systems, state and setup config files are written with owner-only
-permissions (`0600`), and newly created parent directories use `0700`. Saving
+permissions (`0600`), and newly created parent directories use `0700`. The
+event log's segments and index are created the same way. Saving
 state or forcing config setup also replaces older file permissions. Existing
 parent directories retain their permissions, including custom shared locations.
 
