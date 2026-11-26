@@ -369,6 +369,7 @@ export class Projection {
       flags: this.all("SELECT * FROM flags ORDER BY entry_id, reason"),
       writers: this.all("SELECT * FROM writers ORDER BY writer"),
       rebase_map: this.all("SELECT * FROM rebase_map ORDER BY entry_id"),
+      scope_links: this.all("SELECT * FROM scope_links ORDER BY scope, name"),
     };
     for (const rule of this.rules.list()) {
       for (const name of rule.tables?.names ?? []) {

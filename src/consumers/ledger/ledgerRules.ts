@@ -274,12 +274,21 @@ export const ledgerRules: RuleSet = {
 
 function mirrorChangeSet(sql: SqlRunner, key: string, value: unknown): void {
   const id = key.slice(LEDGER_PREFIX.length + 1);
+  // The change set's links apply to every entry under it, so a query by
+  // branch or pull request finds its whole timeline.
+  sql.run("DELETE FROM scope_links WHERE scope = ?", key);
   if (value === undefined) {
     sql.run("DELETE FROM changesets WHERE id = ?", id);
 
     return;
   }
   const doc = value as ChangeSetDoc;
+  for (const field of LINK_FIELDS) {
+    const link = doc.links[field];
+    if (link !== undefined) {
+      sql.run("INSERT INTO scope_links(scope, name, value) VALUES (?, ?, ?)", key, field, link);
+    }
+  }
   sql.run(
     `INSERT INTO changesets(
        id, project_id, title, status, risk, source, created_at, updated_at, closed_at,

@@ -3,7 +3,7 @@
  * and can be deleted and rebuilt, so a schema change is handled by bumping
  * the version and refolding, not by migrating rows.
  */
-export const SCHEMA_VERSION = "1";
+export const SCHEMA_VERSION = "2";
 
 export const ENGINE_TABLES = [
   "entries",
@@ -16,6 +16,7 @@ export const ENGINE_TABLES = [
   "segments",
   "writer_stamps",
   "rebase_map",
+  "scope_links",
 ] as const;
 
 export const ENGINE_SCHEMA: readonly string[] = [
@@ -125,6 +126,17 @@ export const ENGINE_SCHEMA: readonly string[] = [
      writer TEXT PRIMARY KEY,
      stamp TEXT NOT NULL
    ) WITHOUT ROWID`,
+
+  // Links a rule set attaches to everything under a scope (a branch, a pull
+  // request, a ticket). An entry is found by a link when its own cause
+  // carries it or its scope does, so one link reads across records.
+  `CREATE TABLE IF NOT EXISTS scope_links(
+     scope TEXT NOT NULL,
+     name TEXT NOT NULL,
+     value TEXT NOT NULL,
+     PRIMARY KEY(scope, name)
+   ) WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS scope_links_value ON scope_links(name, value)`,
 
   // Clocks handed out by rebase records that have not been frozen yet.
   `CREATE TABLE IF NOT EXISTS rebase_map(

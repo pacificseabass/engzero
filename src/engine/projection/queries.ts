@@ -115,14 +115,27 @@ export function queryEntries(projection: Projection, query: EntryQuery): EntryPa
     ["e.client", query.client],
     ["e.session", query.session],
     ["e.host", query.host],
-    ["e.branch", query.branch],
-    ["e.pr", query.pr],
     ["e.sha", query.sha],
-    ["e.ticket", query.ticket],
   ];
   for (const [column, value] of equals) {
     if (value !== undefined) {
       add(`${column} = ?`, value);
+    }
+  }
+  // A link matches an entry that carries it, and every entry under a scope
+  // that is linked to it.
+  const linked: Array<[name: "branch" | "pr" | "ticket", value: string | undefined]> = [
+    ["branch", query.branch],
+    ["pr", query.pr],
+    ["ticket", query.ticket],
+  ];
+  for (const [name, value] of linked) {
+    if (value !== undefined) {
+      add(
+        `(e.${name} = ? OR e.scope IN (SELECT scope FROM scope_links WHERE name = '${name}' AND value = ?))`,
+        value,
+        value,
+      );
     }
   }
 

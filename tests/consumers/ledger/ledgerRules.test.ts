@@ -14,6 +14,7 @@ import type { Entry } from "../../../src/engine/entry.js";
 import { fold } from "../../../src/engine/fold/fold.js";
 import { RuleRegistry } from "../../../src/engine/fold/rules.js";
 import { Projection } from "../../../src/engine/projection/projection.js";
+import { queryEntries } from "../../../src/engine/projection/queries.js";
 import { type EntryInit, makeEntry } from "../../harness/builders.js";
 
 const rules = new RuleRegistry([ledgerRules, projectRules]);
@@ -365,6 +366,38 @@ describe("ledger rules", () => {
     ).toEqual([
       { id: CS, project_id: "demo", status: "planning", risk: "low", branch: "feature-x", pr: "42" },
     ]);
+    projection.close();
+  });
+});
+
+describe("ledger links in queries", () => {
+  it("finds a change set's whole timeline by its branch or pull request", () => {
+    const log = logBuilder();
+    log.meta({ links: { branch: "feature-x", pr: "8912" } });
+    log.status("planning");
+    log.add(ledgerTarget(CS, "events"), { kind: "note", body: { text: "no cause of its own" } });
+    // Another change set picks the branch up from one entry's cause, which
+    // links all of it to the branch too. It has no pull request.
+    log.add("ledger/cs_other/events", { kind: "note", cause: { branch: "feature-x" } });
+    log.add("ledger/cs_other/events", { kind: "note" });
+    const projection = new Projection({ path: ":memory:", rules });
+    projection.rebuild(log.entries, null);
+    const targets = (query: Parameters<typeof queryEntries>[1]) =>
+      queryEntries(projection, query).entries.map((item) => item.entry.target);
+
+    expect(targets({ pr: "8912", limit: 10 })).toEqual([
+      ledgerTarget(CS, "meta"),
+      ledgerTarget(CS, "status"),
+      ledgerTarget(CS, "events"),
+    ]);
+    expect(targets({ branch: "feature-x", limit: 10 })).toHaveLength(5);
+    expect(targets({ ticket: "ENG-7", limit: 10 })).toEqual([]);
+
+    // A link that changes stops matching under its old value.
+    log.add(ledgerTarget(CS, "meta"), { kind: "meta_updated", body: { links: { pr: "9000" } } });
+    projection.rebuild(log.entries, null);
+    expect(targets({ pr: "8912", limit: 10 })).toEqual([]);
+    expect(targets({ pr: "9000", limit: 10 })).toHaveLength(4);
     projection.close();
   });
 });
