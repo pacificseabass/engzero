@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ChangeSetService } from "../../src/consumers/ledger/changeSetService.js";
 import { LedgerNotes } from "../../src/consumers/ledger/ledgerNotes.js";
 import { LogProjectOperations } from "../../src/consumers/ledger/projectOperations.js";
+import { LeaseService } from "../../src/consumers/lease/leaseService.js";
 import { Engine } from "../../src/engine/engine.js";
 import { FsSegmentStore } from "../../src/engine/segments/fsSegmentStore.js";
 import type { WriterIdentity } from "../../src/engine/writer.js";
@@ -22,6 +23,7 @@ export type LogSession = {
   changeSets: ChangeSetService;
   projects: LogProjectOperations;
   notes: LedgerNotes;
+  leases: LeaseService;
 };
 
 /** A clock tests can move. Each read advances one second so entries get distinct times. */
@@ -95,6 +97,8 @@ export async function createLogFixture(options: LogFixtureOptions = {}) {
       notes,
       changeSets: new ChangeSetService(engine, clock.now),
       projects: new LogProjectOperations(engine, vaults),
+      // Tests move the clock themselves, so nothing heartbeats behind their back.
+      leases: new LeaseService(engine, { now: clock.peek, heartbeatMs: 0 }),
     };
   };
 

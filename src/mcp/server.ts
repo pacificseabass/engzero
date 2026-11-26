@@ -8,6 +8,7 @@ import type { Cause } from "../engine/entry.js";
 import type { Engzero } from "../sdk/index.js";
 import { toolError } from "./errors.js";
 import { registerChangeSetTools } from "./tools/changeSets.js";
+import { registerLeaseTools } from "./tools/leases.js";
 import { registerLogTools } from "./tools/log.js";
 import { registerProjectTools } from "./tools/projects.js";
 import { registerVaultTools } from "./tools/vaults.js";
@@ -86,7 +87,9 @@ export function createMcpServer(ez: Engzero, config: AgentRuntimeConfig): McpSer
       instructions:
         "engzero keeps a ledger of change sets. Journal what you do as you do it: create a " +
         "change set, set its status, append events, record validations, and close it with a " +
-        "summary. Writes are never refused; anything unusual is recorded and returned as flags.",
+        "summary. Writes are never refused; anything unusual is recorded and returned as flags. " +
+        "Before working on a branch or change set that others may touch, check lease_who and " +
+        "claim it with lease_claim.",
     },
   );
 
@@ -110,6 +113,9 @@ export function createMcpServer(ez: Engzero, config: AgentRuntimeConfig): McpSer
   registerChangeSetTools(server, context);
   registerVaultTools(server, context);
   registerLogTools(server, context);
+  if (config.state.type === "log") {
+    registerLeaseTools(server, context);
+  }
 
   return server;
 }

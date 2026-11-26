@@ -12,6 +12,7 @@ import { addProjectSubcommand } from "./commands/project.js";
 import { addChangeSetSubcommand } from "./commands/changeSet.js";
 import { addImportSubcommand } from "./commands/import.js";
 import { addIndexSubcommand } from "./commands/indexCommand.js";
+import { addLeaseSubcommands } from "./commands/lease.js";
 import { addLogSubcommand } from "./commands/log.js";
 import { addMcpSubcommand } from "./commands/mcp.js";
 import { formatError, RuntimeError } from "../util/errors.js";
@@ -53,6 +54,7 @@ async function runCli(): Promise<void> {
   addImportSubcommand(program);
   addLogSubcommand(program);
   addIndexSubcommand(program);
+  addLeaseSubcommands(program);
   addMcpSubcommand(program);
 
   await program.parseAsync(process.argv);

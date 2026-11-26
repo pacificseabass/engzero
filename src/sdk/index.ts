@@ -5,6 +5,8 @@ import type {
   ProjectOperationsApi,
 } from "../consumers/ledger/operations.js";
 import { revertLedgerEntry } from "../consumers/ledger/revert.js";
+import type { LeaseState } from "../consumers/lease/leaseRules.js";
+import type { LeaseOutcome, LeaseService, LiveLease } from "../consumers/lease/leaseService.js";
 import type {
   EmitInput,
   EmitResult,
@@ -70,6 +72,19 @@ export type Engzero = {
    * that unsubscribes.
    */
   subscribe(filter: { prefix?: string }, handler: (event: SubscriptionEvent) => void): () => void;
+  /**
+   * Claim a named resource, such as `branch/feature-x` or `cs/<id>`. If
+   * someone else holds it, the result says who. A lease this handle holds is
+   * renewed on a timer until it is released or the handle is closed.
+   */
+  claim(resource: string, options?: { ttlMs?: number }): Promise<LeaseOutcome>;
+  heartbeat(resource: string): Promise<LeaseOutcome>;
+  release(resource: string): Promise<LeaseOutcome>;
+  /** Hand a held lease to another writer. */
+  transfer(resource: string, to: string): Promise<LeaseOutcome>;
+  /** Every live lease: who holds what, and when it last heartbeated. */
+  who(): Promise<LiveLease[]>;
+  lease(resource: string): Promise<LeaseState | null>;
   /** Undo an entry by writing one that compensates for it. */
   revert(entryId: string, options?: Pick<EmitInput, "idemKey" | "cause">): Promise<EmitResult>;
   /** Fold in segments from other processes and machines. */
@@ -121,6 +136,12 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
     }
 
     return runtime.engine;
+  };
+
+  const leases = (): LeaseService => {
+    engine();
+
+    return runtime.leases as LeaseService;
   };
 
   const subscribers = new Set<() => void>();
@@ -184,6 +205,12 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
 
       return unsubscribe;
     },
+    claim: (resource, claimOptions) => leases().claim(resource, claimOptions),
+    heartbeat: (resource) => leases().heartbeat(resource),
+    release: (resource) => leases().release(resource),
+    transfer: (resource, to) => leases().transfer(resource, to),
+    who: () => leases().who(),
+    lease: (resource) => leases().get(resource),
     revert: async (entryId, revertOptions = {}) => {
       const found = await engine().entry(entryId);
       if (found === null) {
@@ -238,6 +265,8 @@ export type {
   ShowOptions,
   WriteOptions,
 } from "../consumers/ledger/operations.js";
+export type { LeaseState } from "../consumers/lease/leaseRules.js";
+export type { LeaseOutcome, LiveLease } from "../consumers/lease/leaseService.js";
 export type { EmitInput, EmitResult, SyncResult } from "../engine/engine.js";
 export type { Cause, Entry, EntryBody, Tier, WriterId } from "../engine/entry.js";
 export type { Conflict, Flag, Head } from "../engine/fold/rules.js";

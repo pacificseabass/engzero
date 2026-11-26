@@ -1,5 +1,6 @@
 import type { Entry } from "../../engine/entry.js";
 import type { ApplyContext, RuleSet, SqlRunner } from "../../engine/fold/rules.js";
+import { holderAt, leaseIn } from "../lease/leaseRules.js";
 import {
   type ChangeSetDoc,
   type ChangeSetLinks,
@@ -197,7 +198,7 @@ function withoutLast(items: readonly string[], item: string): string[] {
  */
 export const ledgerRules: RuleSet = {
   prefix: LEDGER_PREFIX,
-  version: "1",
+  version: "2",
   apply: (entry, ctx) => {
     const parsed = parseLedgerTarget(entry.target);
     if (parsed === null) {
@@ -242,6 +243,7 @@ export const ledgerRules: RuleSet = {
     if (doc.createdAt === "") {
       doc = { ...doc, createdAt: at };
     }
+    flagHeldResources(entry, parsed.changeSetId, doc, ctx);
     ctx.store.putDoc(key, doc);
   },
   tables: {
@@ -271,6 +273,31 @@ export const ledgerRules: RuleSet = {
     onDoc: mirrorChangeSet,
   },
 };
+
+/**
+ * Leases are advisory, so a write to a change set someone else holds goes
+ * through. It is flagged, so the timeline shows that it happened. A lease on
+ * the change set itself (`cs/<id>`) and one on its branch both count.
+ */
+function flagHeldResources(
+  entry: Entry,
+  changeSetId: string,
+  doc: ChangeSetDoc,
+  ctx: ApplyContext,
+): void {
+  const resources = [`cs/${changeSetId}`];
+  if (doc.links.branch !== undefined) {
+    resources.push(`branch/${doc.links.branch}`);
+  }
+  for (const resource of resources) {
+    const holder = holderAt(leaseIn(ctx.store, resource), entry.ts);
+    if (holder !== null && holder !== entry.writer) {
+      ctx.flag("writes-to-held-resource", { resource, holder });
+
+      return;
+    }
+  }
+}
 
 function mirrorChangeSet(sql: SqlRunner, key: string, value: unknown): void {
   const id = key.slice(LEDGER_PREFIX.length + 1);

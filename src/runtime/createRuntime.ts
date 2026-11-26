@@ -12,6 +12,8 @@ import type {
   ProjectOperationsApi,
 } from "../consumers/ledger/operations.js";
 import { LogProjectOperations } from "../consumers/ledger/projectOperations.js";
+import { leaseRules } from "../consumers/lease/leaseRules.js";
+import { LeaseService } from "../consumers/lease/leaseService.js";
 import { Engine, type EngineOptions } from "../engine/engine.js";
 import { RuleRegistry } from "../engine/fold/rules.js";
 import { FsSegmentStore } from "../engine/segments/fsSegmentStore.js";
@@ -31,6 +33,8 @@ export type Runtime = {
   changeSets: ChangeSetOperations;
   /** The event log. Absent when state is still a `state.json` file. */
   engine?: Engine;
+  /** Leases on named resources. Event log only. */
+  leases?: LeaseService;
   /**
    * Release what the runtime holds open. For the event log this closes the
    * writer's segment, which is what makes its entries visible to other
@@ -46,7 +50,7 @@ export type CreateRuntimeOptions = {
 
 /** Every rule set the runtime folds with. */
 export function createRules(): RuleRegistry {
-  return new RuleRegistry([ledgerRules, projectRules]);
+  return new RuleRegistry([ledgerRules, projectRules, leaseRules]);
 }
 
 /** Paths inside the state directory when state is the event log. */
@@ -90,6 +94,7 @@ export function createRuntime(
   if (config.state.type === "log") {
     const engine = createEngine(config.state.path, resolveWriterIdentity(options.writer));
     new LedgerNotes(engine, vaults).attach();
+    const leases = new LeaseService(engine);
 
     return {
       config,
@@ -97,7 +102,11 @@ export function createRuntime(
       projects: new LogProjectOperations(engine, vaults),
       changeSets: new ChangeSetService(engine),
       engine,
-      close: () => engine.close(),
+      leases,
+      close: async () => {
+        leases.stop();
+        await engine.close();
+      },
     };
   }
 

@@ -76,6 +76,20 @@ export async function runDoctor(
       );
     }
 
+    // A long claim whose holder has gone quiet looks held to everyone else.
+    const quietHolders = await engine.select<{ resource: string; holder: string; last_seen: string }>(
+      "SELECT l.resource, l.holder, w.last_seen FROM leases l JOIN writers w ON w.writer = l.holder " +
+        "WHERE l.holder IS NOT NULL AND l.expires_at > ? AND w.last_seen < ?",
+      new Date().toISOString(),
+      new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+    );
+    for (const lease of quietHolders) {
+      report.warnings.push(
+        `${lease.resource} is held by ${lease.holder}, which has written nothing since ` +
+          `${lease.last_seen}.`,
+      );
+    }
+
     if (sync.damaged > 0) {
       report.warnings.push(
         `${sync.damaged} line(s) in log segments could not be read as entries and were skipped.`,

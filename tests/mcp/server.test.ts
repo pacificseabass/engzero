@@ -93,7 +93,17 @@ async function connected(extra: Record<string, unknown> = {}) {
     };
   };
 
-  return { ...paths, ez, client, call };
+  /** A second session over the same log, as another agent would be. */
+  const otherSession = (session: string, clientName = "codex") => {
+    const other = wrapRuntime(
+      createRuntime(config, { writer: { client: clientName, session, host: "alpha", env: {} } }),
+    );
+    cleanups.push(() => other.close());
+
+    return other;
+  };
+
+  return { ...paths, config, ez, client, call, otherSession };
 }
 
 describe("MCP server tools", () => {
@@ -113,6 +123,11 @@ describe("MCP server tools", () => {
       "change_set_set_status",
       "change_set_show",
       "config_show",
+      "lease_claim",
+      "lease_heartbeat",
+      "lease_release",
+      "lease_transfer",
+      "lease_who",
       "log_emit",
       "log_history",
       "log_query",
@@ -124,7 +139,7 @@ describe("MCP server tools", () => {
       "vault_check",
       "vault_list",
     ]);
-    for (const name of ["project_list", "project_show", "change_set_list", "change_set_show", "vault_list", "config_show", "log_query", "log_read", "log_history"]) {
+    for (const name of ["project_list", "project_show", "change_set_list", "change_set_show", "vault_list", "config_show", "log_query", "log_read", "log_history", "lease_who"]) {
       expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(true);
     }
     // The vault check writes a probe file, so it is not read-only.
@@ -302,6 +317,59 @@ describe("MCP server tools", () => {
     expect((await call("log_emit", { target: `ledger/${id}/events`, kind: "force_push", idemKey: "hook-1" })).data).toMatchObject({
       duplicate: true,
     });
+  });
+
+  it("claims, lists, transfers and releases leases, and shows the holder when refused", async () => {
+    const { call, otherSession } = await connected();
+    const resource = "branch/feature-x";
+
+    const claimed = await call("lease_claim", { resource, ttlMinutes: 5 });
+    expect(claimed.isError).toBe(false);
+    expect(claimed.data).toMatchObject({ held: true, resource, holder: "claude:s1@alpha", flags: [] });
+    expect(claimed.text).toMatch(/^Holding branch\/feature-x until /);
+    expect((await call("lease_who")).data).toMatchObject({
+      leases: [{ resource, holder: "claude:s1@alpha" }],
+    });
+
+    // Another session asking for the same resource is told who has it. That
+    // is an answer to act on, not an error.
+    const other = otherSession("s2");
+    const refused = await other.claim(resource);
+    expect(refused).toMatchObject({
+      held: false,
+      holder: "claude:s1@alpha",
+      flags: ["lease-held"],
+    });
+
+    expect((await call("lease_heartbeat", { resource })).data).toMatchObject({ held: true });
+    const handed = await call("lease_transfer", { resource, to: "codex:s2@alpha" });
+    expect(handed.data).toMatchObject({ held: false, holder: "codex:s2@alpha" });
+    expect(handed.isError).toBe(false);
+    // No longer the holder, so a heartbeat from here is refused and says why.
+    expect((await call("lease_heartbeat", { resource })).data).toMatchObject({
+      held: false,
+      holder: "codex:s2@alpha",
+      flags: ["not-holder"],
+    });
+
+    expect(await other.release(resource)).toMatchObject({ held: false, holder: null, flags: [] });
+    expect((await call("lease_who")).text).toBe("No live leases.");
+  });
+
+  it("flags a write to a change set another session holds", async () => {
+    const { call, otherSession } = await connected();
+    await call("project_init", { projectId: "demo" });
+    const id = ((await call("change_set_create", { goal: "Contested" })).data.changeSet as ChangeSet).id;
+    const other = otherSession("s2");
+    await other.claim(`cs/${id}`);
+
+    const written = await call("change_set_add_event", { id, message: "writing anyway" });
+
+    expect(written.isError).toBe(false);
+    expect(written.data.flags).toEqual(["writes-to-held-resource"]);
+    // The holder's own writes are not flagged.
+    const mine = await other.changeSets.appendEvent(id, { type: "note", message: "mine" });
+    expect(mine.events.at(-1)?.flags).toBeUndefined();
   });
 
   it("reports vaults and configuration", async () => {

@@ -550,3 +550,45 @@ describe("writing through the CLI without shell quoting", () => {
     );
   }, 120_000);
 });
+
+describe("leases from the CLI", () => {
+  it("claims, lists, refuses, transfers and releases", async () => {
+    const { run } = await createCliFixture();
+    const asOther = { env: { ENGZERO_SESSION: "other" } };
+
+    expect((await run(["who"])).stdout).toBe("No live leases.\n");
+
+    const claimed = await run(["lease", "claim", "branch/feature-x", "--ttl", "30"]);
+    expect(claimed.code).toBe(0);
+    expect(claimed.stdout).toMatch(/^Holding branch\/feature-x until \S+\n$/);
+    expect((await run(["who"])).stdout).toMatch(
+      /^branch\/feature-x\tcli:tester@alpha\tuntil \S+\theartbeat \S+\n$/,
+    );
+
+    // A second session is refused with the holder shown, and a non-zero exit.
+    const refused = await run(["lease", "claim", "branch/feature-x"], asOther);
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toMatch(
+      /^Not holding branch\/feature-x: held by cli:tester@alpha until \S+ \(lease-held\)\n$/,
+    );
+    const refusedJson = JSON.parse(
+      (await run(["lease", "claim", "branch/feature-x", "--json"], asOther)).stdout,
+    ) as { held: boolean; holder: string };
+    expect(refusedJson).toMatchObject({ held: false, holder: "cli:tester@alpha" });
+
+    expect((await run(["lease", "heartbeat", "branch/feature-x"])).code).toBe(0);
+    const handed = await run(["lease", "transfer", "branch/feature-x", "cli:other@alpha"]);
+    expect(handed.stdout).toMatch(/^Transferred branch\/feature-x to cli:other@alpha until \S+\n$/);
+    expect((await run(["lease", "heartbeat", "branch/feature-x"])).code).toBe(1);
+
+    expect(await run(["lease", "release", "branch/feature-x"], asOther)).toMatchObject({
+      code: 0,
+      stdout: "Released branch/feature-x\n",
+    });
+    expect((await run(["who"])).stdout).toBe("No live leases.\n");
+    expect(await run(["lease", "claim", "x", "--ttl", "never"])).toMatchObject({
+      code: 1,
+      stderr: "RuntimeError: Invalid --ttl: never. Expected a number of minutes above zero.\n",
+    });
+  }, 120_000);
+});

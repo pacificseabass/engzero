@@ -83,6 +83,24 @@ engzero log query --pr 8912 --last 20        # one pull request, across change s
 engzero index rebuild                        # throw the index away and refold
 ```
 
+### Leases
+
+Ownership of a branch, a change set or anything else with a name is recorded
+instead of being negotiated in notes. A claim lasts ten minutes unless it is
+renewed, and the MCP server renews the leases a session holds while it runs.
+
+```sh
+engzero who                               # who holds what right now
+engzero lease claim branch/feature-x      # exits 1 and says who, if someone else holds it
+engzero lease transfer branch/feature-x claude:<session>@<host>
+engzero lease release branch/feature-x
+```
+
+Leases are advisory. A write to a change set whose `cs/<id>` or branch someone
+else holds still goes through, and shows up flagged `writes-to-held-resource`
+in `change-set show`. To put the current holders in front of an agent at the
+start of every session, add `engzero who` to the harness's session-start hook.
+
 ### Writing without shell quoting
 
 Text passed as a shell argument is at the mercy of the shell. Every mutating
