@@ -1,4 +1,4 @@
-import type { Entry } from "../../../src/engine/entry.js";
+import type { Entry } from "./entry.js";
 import { type Snapshot, isSubsumed } from "./snapshot.js";
 
 /**

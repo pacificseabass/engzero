@@ -10,13 +10,13 @@ import {
   isRebaseEntry,
   orderEntries,
   readRebaseBody,
-} from "./model/fold/fold.js";
+} from "../../src/engine/fold/fold.js";
 import {
   MemoryFoldStore,
   type RuleRegistry,
-} from "./model/fold/rules.js";
-import { isPrunable } from "./model/prune.js";
-import { findStragglers, planRebase } from "./model/rebase.js";
+} from "../../src/engine/fold/rules.js";
+import { isPrunable } from "../../src/engine/prune.js";
+import { findStragglers, planRebase } from "../../src/engine/rebase.js";
 import {
   type Snapshot,
   archiveEntries,
@@ -24,9 +24,9 @@ import {
   dominates,
   isSubsumed,
   subsumedIds,
-  takeSnapshot,
-} from "./model/snapshot.js";
-import { MemorySegmentStore } from "./memorySegmentStore.js";
+} from "../../src/engine/snapshot.js";
+import { takeSnapshot } from "../../src/engine/takeSnapshot.js";
+import { MemorySegmentStore } from "../helpers/memorySegmentStore.js";
 import { type Prng, createPrng } from "./prng.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;

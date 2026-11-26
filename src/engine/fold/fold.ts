@@ -1,5 +1,5 @@
-import { compareOrder } from "../../../../src/engine/clock.js";
-import type { Entry } from "../../../../src/engine/entry.js";
+import { compareOrder } from "../clock.js";
+import type { Entry } from "../entry.js";
 import { type Snapshot, isSubsumed, subsumedIds } from "../snapshot.js";
 import {
   type FoldStore,

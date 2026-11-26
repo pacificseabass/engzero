@@ -3,8 +3,8 @@ import type {
   SegmentRef,
   SegmentStore,
   SnapshotRef,
-} from "./model/segments/segmentStore.js";
-import type { Snapshot } from "./model/snapshot.js";
+} from "../../src/engine/segments/segmentStore.js";
+import type { Snapshot } from "../../src/engine/snapshot.js";
 
 /** Segment store held in memory. One per simulated machine. */
 export class MemorySegmentStore implements SegmentStore {

@@ -1,23 +1,24 @@
 import { describe, expect, it } from "vitest";
 
-import { makeEntry } from "./builders.js";
+import { makeEntry } from "../harness/builders.js";
 import {
   REBASE_KIND,
   REBASE_TARGET,
   fold,
   orderEntries,
-} from "./model/fold/fold.js";
-import { RuleRegistry } from "./model/fold/rules.js";
-import { isPrunable } from "./model/prune.js";
-import { findStragglers, planRebase } from "./model/rebase.js";
+} from "../../src/engine/fold/fold.js";
+import { RuleRegistry } from "../../src/engine/fold/rules.js";
+import { isPrunable } from "../../src/engine/prune.js";
+import { findStragglers, planRebase } from "../../src/engine/rebase.js";
 import {
   archiveEntries,
   chooseSnapshot,
   compareSnapshots,
   dominates,
-  takeSnapshot,
-} from "./model/snapshot.js";
-import { toyRules } from "./toyRules.js";
+} from "../../src/engine/snapshot.js";
+import { takeSnapshot } from "../../src/engine/takeSnapshot.js";
+import { createPrng } from "../harness/prng.js";
+import { toyRules } from "../harness/toyRules.js";
 
 const A = "sim:a@alpha";
 const B = "sim:b@beta";
@@ -292,4 +293,77 @@ describe("prune", () => {
   it("lets ephemeral entries go as soon as they are covered", () => {
     expect(isPrunable(beat, snapshot, now, retention)).toBe(true);
   });
+});
+
+describe("fold properties", () => {
+  /** A random log from a few writers that each see what was written before them. */
+  function randomLog(seed: number, size: number) {
+    const prng = createPrng(seed);
+    const writers = [A, B, "sim:c@gamma"];
+    const seqs = new Map<string, number>();
+    const entries: ReturnType<typeof makeEntry>[] = [];
+    const heads = new Map<string, ReturnType<typeof makeEntry>>();
+    let frontier = 0;
+
+    for (let i = 0; i < size; i += 1) {
+      const writer = prng.pick(writers);
+      const seq = (seqs.get(writer) ?? 0) + 1;
+      seqs.set(writer, seq);
+      const target = `${prng.chance(0.5) ? "reg" : "list"}/${prng.int(0, 3)}`;
+      // Sometimes write without having seen the head, as a concurrent writer would.
+      const head = prng.chance(0.8) ? heads.get(target) : undefined;
+      const entry = makeEntry({
+        writer,
+        seq,
+        clock: prng.chance(0.9) ? frontier + 1 : Math.max(1, frontier - prng.int(0, 3)),
+        target,
+        base: head?.id ?? null,
+        body: { value: `v${i}` },
+      });
+      frontier = Math.max(frontier, entry.clock);
+      heads.set(target, entry);
+      entries.push(entry);
+    }
+
+    return { entries, prng };
+  }
+
+  function shuffled<T>(items: readonly T[], prng: ReturnType<typeof createPrng>): T[] {
+    const copy = [...items];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = prng.int(0, i);
+      [copy[i], copy[j]] = [copy[j] as T, copy[i] as T];
+    }
+
+    return copy;
+  }
+
+  it.each([11, 12, 13, 14, 15])("ignores input order and duplicates (seed %i)", (seed) => {
+    const { entries, prng } = randomLog(seed, 200);
+    const expected = fold(entries, null, toyRules).store.fingerprint();
+    const noisy = shuffled([...entries, ...entries.slice(0, 50)], prng);
+
+    expect(fold(noisy, null, toyRules).store.fingerprint()).toBe(expected);
+  });
+
+  it.each([21, 22, 23, 24, 25])(
+    "equals a fold resumed from a snapshot at any cut (seed %i)",
+    (seed) => {
+      const { entries, prng } = randomLog(seed, 200);
+      const expected = fold(entries, null, toyRules).store.fingerprint();
+      const cut = prng.int(1, entries.length - 1);
+      const ordered = fold(entries, null, toyRules).ordered.map((item) => item.entry);
+      const snapshot = takeSnapshot({
+        winner: null,
+        entries: ordered.slice(0, cut),
+        rules: toyRules,
+        takenBy: A,
+        takenAt: NOW,
+      });
+
+      expect(fold(shuffled(entries, prng), snapshot, toyRules).store.fingerprint()).toBe(
+        expected,
+      );
+    },
+  );
 });

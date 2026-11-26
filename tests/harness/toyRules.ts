@@ -1,4 +1,4 @@
-import { type RuleSet, RuleRegistry } from "./model/fold/rules.js";
+import { type RuleSet, RuleRegistry } from "../../src/engine/fold/rules.js";
 import type { Prng } from "./prng.js";
 import type { SimAction } from "./sim.js";
 

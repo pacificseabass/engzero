@@ -1,5 +1,5 @@
-import { canonicalJson, sha256Hex } from "../../../../src/engine/canonical.js";
-import { prefixOf, type Entry } from "../../../../src/engine/entry.js";
+import { canonicalJson, sha256Hex } from "../canonical.js";
+import { prefixOf, type Entry } from "../entry.js";
 
 /** The latest entry applied to a target, and the clock it was ordered at. */
 export type Head = {
