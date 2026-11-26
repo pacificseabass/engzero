@@ -74,6 +74,8 @@ export type Engzero = {
   revert(entryId: string, options?: Pick<EmitInput, "idemKey" | "cause">): Promise<EmitResult>;
   /** Fold in segments from other processes and machines. */
   sync(): Promise<SyncResult>;
+  /** Throw the SQLite index away and fold the whole log again. Returns the counters. */
+  rebuildIndex(): Promise<Record<string, number>>;
   changeSets: ChangeSetOperations;
   projects: ProjectOperationsApi;
   /** Close the writer's segment so other machines can read it. Call before exiting. */
@@ -201,6 +203,11 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
       });
     },
     sync: () => engine().sync(),
+    rebuildIndex: async () => {
+      await engine().rebuild();
+
+      return engine().counters();
+    },
     changeSets: runtime.changeSets,
     projects: runtime.projects,
     close: async () => {

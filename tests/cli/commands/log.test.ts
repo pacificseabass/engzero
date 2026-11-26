@@ -1,10 +1,13 @@
+import { Readable } from "node:stream";
+
 import { describe, expect, it } from "vitest";
 
 import { formatChangeSet } from "../../../src/cli/commands/changeSet.js";
 import { formatImportResult } from "../../../src/cli/commands/import.js";
-import { formatEntryPage, toEntryQuery } from "../../../src/cli/commands/log.js";
+import { formatEntryPage, toEmitInput, toEntryQuery } from "../../../src/cli/commands/log.js";
+import { cliWriteOptions, pickString, readJsonStdin } from "../../../src/cli/runtime.js";
 import type { ChangeSet } from "../../../src/consumers/ledger/ledgerTypes.js";
-import { formatDoctorReport } from "../../../src/runtime/doctor.js";
+import { formatDoctorReport, looksShellDamaged } from "../../../src/runtime/doctor.js";
 import { RuntimeError } from "../../../src/util/errors.js";
 import { makeEntry } from "../../harness/builders.js";
 
@@ -154,6 +157,7 @@ describe("doctor and import reports", () => {
         "  entries: 120  writers: 4  index rebuilds: 2",
         "  flagged entries: 5 (off-lifecycle 3, unknown-kind 2)",
         "  open conflicts: 1",
+        "  shell-damaged text: 0",
         "  unrecognized kinds: postmortem (2)",
         "warning: 1 open conflict(s): writes made without seeing the current head.",
       ].join("\n"),
@@ -187,5 +191,87 @@ describe("doctor and import reports", () => {
         "  MISMATCH cs_a: plan",
       ].join("\n"),
     );
+  });
+});
+
+describe("JSON on stdin", () => {
+  it("reads one object and rejects anything else", async () => {
+    await expect(readJsonStdin(Readable.from(['{"message": "a', ' \\"quoted\\" b"}']))).resolves.toEqual({
+      message: 'a "quoted" b',
+    });
+    await expect(readJsonStdin(Readable.from([""]))).rejects.toThrow("stdin was empty");
+    await expect(readJsonStdin(Readable.from(["{oops"]))).rejects.toThrow("could not be parsed");
+    await expect(readJsonStdin(Readable.from(["[]"]))).rejects.toThrow("must be a JSON object");
+  });
+
+  it("prefers a value from stdin over the flag, and checks its type", () => {
+    expect(pickString({ item: "from stdin" }, "item", "from flag")).toBe("from stdin");
+    expect(pickString({}, "item", "from flag")).toBe("from flag");
+    expect(pickString({ item: null }, "item", undefined)).toBeUndefined();
+    expect(() => pickString({ item: 3 }, "item", undefined)).toThrow(RuntimeError);
+  });
+
+  it("records the write path and keeps the caller's cause and options", () => {
+    expect(cliWriteOptions({}, {})).toEqual({ cause: { via: "cli" } });
+    expect(
+      cliWriteOptions(
+        { idemKey: "k1", private: true, cause: { actionTs: "2026-01-01T00:00:00.000Z" } },
+        { jsonStdin: true },
+      ),
+    ).toEqual({
+      idemKey: "k1",
+      private: true,
+      cause: { actionTs: "2026-01-01T00:00:00.000Z", via: "cli-stdin" },
+    });
+  });
+
+  it("checks only what the engine needs of an entry given on stdin", () => {
+    expect(
+      toEmitInput({
+        target: "anything/at/all",
+        kind: "never_seen_before",
+        body: { text: "hi" },
+        base: null,
+        parents: ["a", "b"],
+        tier: "session",
+        private: true,
+        idemKey: "k",
+        cause: { branch: "x" },
+      }),
+    ).toEqual({
+      target: "anything/at/all",
+      kind: "never_seen_before",
+      body: { text: "hi" },
+      base: null,
+      parents: ["a", "b"],
+      tier: "session",
+      private: true,
+      idemKey: "k",
+      cause: { branch: "x", via: "cli-stdin" },
+    });
+    expect(() => toEmitInput({ kind: "note" })).toThrow('"target" must be a non-empty string');
+    expect(() => toEmitInput({ target: "a/b", kind: "note", body: [] })).toThrow('"body" must be an object');
+    expect(() => toEmitInput({ target: "a/b", kind: "note", tier: "forever" })).toThrow('"tier" must be one of');
+  });
+});
+
+describe("looksShellDamaged", () => {
+  it.each([
+    ["a literal backslash-n", "line one\\nline two"],
+    ["an unexpanded variable", "total was $TOTAL"],
+    ["a braced variable", "see ${HOME}/x"],
+    ["an unclosed double quote", 'he said "stop'],
+    ["an unclosed backtick", "run `make"],
+  ])("flags %s", (_label, text) => {
+    expect(looksShellDamaged(text)).toBe(true);
+  });
+
+  it.each([
+    ["plain prose with an apostrophe", "it's fine, don't worry"],
+    ["a real newline", "line one\nline two"],
+    ["balanced quotes and code", 'set "x" with `make`'],
+    ["a price", "cost $5 and 10%"],
+  ])("does not flag %s", (_label, text) => {
+    expect(looksShellDamaged(text)).toBe(false);
   });
 });

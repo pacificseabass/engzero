@@ -1,7 +1,6 @@
 import { type Command } from "commander";
 
-import { withRuntime } from "../runtime.js";
-import { requireEngine } from "./log.js";
+import { withEngzero } from "../runtime.js";
 
 export function addIndexSubcommand(program: Command): void {
   const index = program
@@ -13,12 +12,7 @@ export function addIndexSubcommand(program: Command): void {
     .description("Throw the index away and fold the whole log again")
     .option("--json", "Print the resulting counters as JSON")
     .action(async (options: { json?: boolean }) => {
-      const counters = await withRuntime(async (runtime) => {
-        const engine = requireEngine(runtime);
-        await engine.rebuild();
-
-        return engine.counters();
-      });
+      const counters = await withEngzero((ez) => ez.rebuildIndex());
 
       console.log(
         options.json

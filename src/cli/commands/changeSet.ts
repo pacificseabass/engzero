@@ -1,83 +1,97 @@
 import { type Command } from "commander";
 
-import type {
-  ChangeSet,
-  ChangeSetSummary,
-  RiskLevel,
-} from "../../consumers/ledger/ledgerTypes.js";
-import type { ChangeSetFilter } from "../../consumers/ledger/operations.js";
+import { RISK_LEVELS, type RiskLevel } from "../../consumers/ledger/ledgerTypes.js";
+import type { ChangeSetFilter, NewValidation } from "../../consumers/ledger/operations.js";
 import { ChangeSetNotFoundError, RuntimeError } from "../../util/errors.js";
-import { withRuntime } from "../runtime.js";
+import {
+  type JsonOption,
+  formatChangeSet,
+  formatChangeSetCreate,
+  formatChangeSetList,
+  formatChangeSetUpdate,
+} from "../formatters.js";
+import {
+  cliWriteOptions,
+  pickString,
+  requireValue,
+  stdinFields,
+  withEngzero,
+} from "../runtime.js";
 
-const STATUSES = [
-  "created",
-  "planning",
-  "executing",
-  "validating",
-  "ready_for_review",
-  "deployed",
-  "failed",
-  "closed",
-] as const;
+export {
+  formatChangeSet,
+  formatChangeSetCreate,
+  formatChangeSetList,
+  formatChangeSetUpdate,
+} from "../formatters.js";
 
-const EVENT_TYPES = [
-  "created",
-  "status_changed",
-  "note",
-  "plan_updated",
-  "file_changed",
-  "validation_recorded",
-  "failure_recorded",
-  "memory_written",
-  "closed",
-] as const;
+type StdinOption = { jsonStdin?: boolean };
 
-const SOURCES = ["chat", "cli", "obsidian", "watcher", "manual"] as const;
+const JSON_STDIN = "Read the values as one JSON object from stdin instead of flags";
 
-const VALIDATION_KINDS = ["test", "build", "lint", "manual", "other"] as const;
-
-const VALIDATION_STATUSES = ["passed", "failed", "skipped", "unknown"] as const;
-
-type JsonOption = { json?: boolean };
-
+/**
+ * Change-set commands. Kinds, statuses and validation kinds are not checked
+ * against a list here: the ledger stores whatever is given and flags what it
+ * does not recognize.
+ */
 export function addChangeSetSubcommand(program: Command): void {
   const changeSet = program
     .command("change-set")
     .description("Manage change sets");
 
-  changeSet
+  const create = changeSet
     .command("create")
     .description("Create a change set")
-    .requiredOption("--project <projectId>", "Owning project id")
-    .requiredOption("--goal <goal>", "What this change set should achieve")
+    .option("--project <projectId>", "Owning project id")
+    .option("--goal <goal>", "What this change set should achieve")
     .option("--title <title>", "Short title (defaults to the goal)")
     .option("--risk <risk>", "Risk level: low, medium, or high")
     .option("--source <source>", "Origin of the change set", "cli")
+    .option("--branch <branch>", "Branch the work happens on")
+    .option("--pr <pr>", "Pull request the work belongs to")
+    .option("--ticket <ticket>", "Ticket the work belongs to")
+    .option("--json-stdin", JSON_STDIN)
     .option("--json", "Print created change set as JSON")
     .action(
-      async (options: {
-        project: string;
-        goal: string;
-        title?: string;
-        risk?: string;
-        source: string;
-        json?: boolean;
-      }) => {
-        const created = await withRuntime(({ changeSets }) =>
-          changeSets.create({
-            projectId: options.project,
-            goal: options.goal,
-            title: options.title,
-            source: parseChoice(options.source, SOURCES, "source"),
-            riskLevel:
-              options.risk === undefined
-                ? undefined
-                : parseChoice<RiskLevel>(
-                    options.risk,
-                    ["low", "medium", "high"],
-                    "risk level",
-                  ),
-          }),
+      async (
+        options: JsonOption &
+          StdinOption & {
+            project?: string;
+            goal?: string;
+            title?: string;
+            risk?: string;
+            source: string;
+            branch?: string;
+            pr?: string;
+            ticket?: string;
+          },
+      ) => {
+        const fields = await stdinFields(options);
+        const projectId = requireValue(
+          create,
+          pickString(fields, "projectId", pickString(fields, "project", options.project)),
+          "--project <projectId>",
+        );
+        const goal = requireValue(create, pickString(fields, "goal", options.goal), "--goal <goal>");
+        const risk = pickString(fields, "riskLevel", pickString(fields, "risk", options.risk));
+        const links = withoutUndefined({
+          branch: pickString(fields, "branch", options.branch),
+          pr: pickString(fields, "pr", options.pr),
+          ticket: pickString(fields, "ticket", options.ticket),
+        });
+
+        const created = await withEngzero((ez) =>
+          ez.changeSets.create(
+            {
+              projectId,
+              goal,
+              title: pickString(fields, "title", options.title),
+              source: pickString(fields, "source", options.source) ?? "cli",
+              riskLevel: risk === undefined ? undefined : parseRisk(risk),
+              ...(Object.keys(links).length > 0 ? { links } : {}),
+            },
+            cliWriteOptions(fields, options),
+          ),
         );
 
         console.log(formatChangeSetCreate(created, options));
@@ -89,17 +103,28 @@ export function addChangeSetSubcommand(program: Command): void {
     .description("List change sets")
     .option("--project <projectId>", "Filter by project id")
     .option("--status <status>", "Filter by status")
+    .option("--branch <branch>", "Filter by branch")
+    .option("--pr <pr>", "Filter by pull request")
+    .option("--ticket <ticket>", "Filter by ticket")
     .option("--json", "Print change sets as JSON")
     .action(
-      async (options: { project?: string; status?: string; json?: boolean }) => {
-        const filter: ChangeSetFilter = {
+      async (
+        options: JsonOption & {
+          project?: string;
+          status?: string;
+          branch?: string;
+          pr?: string;
+          ticket?: string;
+        },
+      ) => {
+        const filter: ChangeSetFilter = withoutUndefined({
           projectId: options.project,
-          status:
-            options.status === undefined
-              ? undefined
-              : parseChoice(options.status, STATUSES, "status"),
-        };
-        const found = await withRuntime(({ changeSets }) => changeSets.list(filter));
+          status: options.status,
+          branch: options.branch,
+          pr: options.pr,
+          ticket: options.ticket,
+        });
+        const found = await withEngzero((ez) => ez.changeSets.list(filter));
 
         console.log(formatChangeSetList(found, options));
       },
@@ -118,7 +143,7 @@ export function addChangeSetSubcommand(program: Command): void {
         options: JsonOption & { last: string; all?: boolean; cursor?: string },
       ) => {
         const last = parseCount(options.last, "--last");
-        const found = await withRuntime(async ({ changeSets }) => {
+        const found = await withEngzero(async ({ changeSets }) => {
           if (options.cursor === undefined) {
             return changeSets.get(id, options.all === true ? { all: true } : { last });
           }
@@ -140,31 +165,56 @@ export function addChangeSetSubcommand(program: Command): void {
       },
     );
 
-  changeSet
-    .command("status <id> <status>")
+  const status = changeSet
+    .command("status <id> [status]")
     .description("Move a change set to a new status")
+    .option("--json-stdin", JSON_STDIN)
     .option("--json", "Print updated change set as JSON")
-    .action(async (id: string, status: string, options: JsonOption) => {
-      const next = parseChoice(status, STATUSES, "status");
-      const updated = await withRuntime(({ changeSets }) => changeSets.setStatus(id, next));
+    .action(
+      async (id: string, given: string | undefined, options: JsonOption & StdinOption) => {
+        const fields = await stdinFields(options);
+        const next = requireValue(status, pickString(fields, "status", given), "<status>");
+        const updated = await withEngzero((ez) =>
+          ez.changeSets.setStatus(id, next, cliWriteOptions(fields, options)),
+        );
 
-      console.log(formatChangeSetUpdate(updated, options));
-    });
+        console.log(formatChangeSetUpdate(updated, options));
+      },
+    );
 
-  changeSet
+  const event = changeSet
     .command("event <id>")
     .description("Append an event to a change set")
-    .requiredOption("--message <message>", "Event message")
+    .option("--message <message>", "Event message")
     .option("--type <type>", "Event type", "note")
+    .option("--json-stdin", JSON_STDIN)
     .option("--json", "Print updated change set as JSON")
     .action(
       async (
         id: string,
-        options: { message: string; type: string; json?: boolean },
+        options: JsonOption & StdinOption & { message?: string; type: string },
       ) => {
-        const type = parseChoice(options.type, EVENT_TYPES, "event type");
-        const updated = await withRuntime(({ changeSets }) =>
-          changeSets.appendEvent(id, { type, message: options.message }),
+        const fields = await stdinFields(options);
+        const message = requireValue(
+          event,
+          pickString(fields, "message", options.message),
+          "--message <message>",
+        );
+        const data = fields.data;
+        if (data !== undefined && (typeof data !== "object" || data === null || Array.isArray(data))) {
+          throw new RuntimeError('"data" in --json-stdin must be an object.', "invalid-json-stdin");
+        }
+
+        const updated = await withEngzero((ez) =>
+          ez.changeSets.appendEvent(
+            id,
+            {
+              type: pickString(fields, "type", options.type) ?? "note",
+              message,
+              ...(data === undefined ? {} : { data: data as Record<string, unknown> }),
+            },
+            cliWriteOptions(fields, options),
+          ),
         );
 
         console.log(formatChangeSetUpdate(updated, options));
@@ -172,28 +222,34 @@ export function addChangeSetSubcommand(program: Command): void {
     );
 
   const plan = changeSet.command("plan").description("Manage the plan");
-  plan
+  const planAdd = plan
     .command("add <id>")
     .description("Add a plan item")
-    .requiredOption("--item <item>", "Plan item")
+    .option("--item <item>", "Plan item")
+    .option("--json-stdin", JSON_STDIN)
     .option("--json", "Print updated change set as JSON")
-    .action(async (id: string, options: { item: string; json?: boolean }) => {
-      const updated = await withRuntime(({ changeSets }) =>
-        changeSets.addPlanItem(id, options.item),
+    .action(async (id: string, options: JsonOption & StdinOption & { item?: string }) => {
+      const fields = await stdinFields(options);
+      const item = requireValue(planAdd, pickString(fields, "item", options.item), "--item <item>");
+      const updated = await withEngzero((ez) =>
+        ez.changeSets.addPlanItem(id, item, cliWriteOptions(fields, options)),
       );
 
       console.log(formatChangeSetUpdate(updated, options));
     });
 
   const file = changeSet.command("file").description("Track changed files");
-  file
+  const fileAdd = file
     .command("add <id>")
     .description("Record a changed file")
-    .requiredOption("--path <path>", "File path")
+    .option("--path <path>", "File path")
+    .option("--json-stdin", JSON_STDIN)
     .option("--json", "Print updated change set as JSON")
-    .action(async (id: string, options: { path: string; json?: boolean }) => {
-      const updated = await withRuntime(({ changeSets }) =>
-        changeSets.addFileChanged(id, options.path),
+    .action(async (id: string, options: JsonOption & StdinOption & { path?: string }) => {
+      const fields = await stdinFields(options);
+      const path = requireValue(fileAdd, pickString(fields, "path", options.path), "--path <path>");
+      const updated = await withEngzero((ez) =>
+        ez.changeSets.addFileChanged(id, path, cliWriteOptions(fields, options)),
       );
 
       console.log(formatChangeSetUpdate(updated, options));
@@ -202,51 +258,95 @@ export function addChangeSetSubcommand(program: Command): void {
   const validation = changeSet
     .command("validation")
     .description("Record validation runs");
-  validation
+  const validationAdd = validation
     .command("add <id>")
     .description("Record a validation result")
-    .requiredOption("--kind <kind>", "Validation kind")
-    .requiredOption("--status <status>", "Validation status")
-    .requiredOption("--summary <summary>", "Validation summary")
+    .option("--kind <kind>", "Validation kind, for example test, build or lint")
+    .option("--verdict <verdict>", "What the validation concluded, for example passed or failed")
+    .option("--status <status>", "Older name for --verdict")
+    .option("--summary <summary>", "Validation summary")
     .option("--command <command>", "Command that was run")
+    .option("--runner-exit <code>", "Exit code of the runner, kept apart from the verdict")
+    .option("--reason <reason>", "Why the verdict is what it is")
+    .option("--executed-by <who>", "Who or what ran it")
+    .option("--reported-by <who>", "Who or what is reporting it")
+    .option("--evidence-uri <uri>", "Where the evidence can be found")
+    .option("--sha <sha>", "Commit the validation ran against")
+    .option("--json-stdin", JSON_STDIN)
     .option("--json", "Print updated change set as JSON")
     .action(
       async (
         id: string,
-        options: {
-          kind: string;
-          status: string;
-          summary: string;
-          command?: string;
-          json?: boolean;
-        },
+        options: JsonOption &
+          StdinOption & {
+            kind?: string;
+            verdict?: string;
+            status?: string;
+            summary?: string;
+            command?: string;
+            runnerExit?: string;
+            reason?: string;
+            executedBy?: string;
+            reportedBy?: string;
+            evidenceUri?: string;
+            sha?: string;
+          },
       ) => {
-        const validation = {
-          kind: parseChoice(options.kind, VALIDATION_KINDS, "validation kind"),
-          status: parseChoice(options.status, VALIDATION_STATUSES, "validation status"),
-          summary: options.summary,
-          command: options.command,
-        };
-        const updated = await withRuntime(({ changeSets }) =>
-          changeSets.addValidation(id, validation),
+        const fields = await stdinFields(options);
+        const text = (name: string, flag: string | undefined) => pickString(fields, name, flag);
+        const verdict = text("verdict", options.verdict) ?? text("status", options.status);
+        const record: NewValidation = withoutUndefined({
+          kind: requireValue(validationAdd, text("kind", options.kind), "--kind <kind>"),
+          verdict: requireValue(validationAdd, verdict, "--verdict <verdict>"),
+          summary: requireValue(validationAdd, text("summary", options.summary), "--summary <summary>"),
+          command: text("command", options.command),
+          logPath: text("logPath", undefined),
+          reason: text("reason", options.reason),
+          executedBy: text("executedBy", options.executedBy),
+          reportedBy: text("reportedBy", options.reportedBy),
+          evidenceUri: text("evidenceUri", options.evidenceUri),
+          sha: text("sha", options.sha),
+          runnerExit: parseRunnerExit(fields.runnerExit, options.runnerExit),
+        });
+
+        const updated = await withEngzero((ez) =>
+          ez.changeSets.addValidation(id, record, cliWriteOptions(fields, options)),
         );
 
         console.log(formatChangeSetUpdate(updated, options));
       },
     );
 
-  changeSet
+  const close = changeSet
     .command("close <id>")
     .description("Close a change set with a review summary")
-    .requiredOption("--summary <summary>", "Review summary")
+    .option("--summary <summary>", "Review summary")
+    .option("--json-stdin", JSON_STDIN)
     .option("--json", "Print closed change set as JSON")
-    .action(async (id: string, options: { summary: string; json?: boolean }) => {
-      const closed = await withRuntime(({ changeSets }) =>
-        changeSets.close(id, options.summary),
+    .action(async (id: string, options: JsonOption & StdinOption & { summary?: string }) => {
+      const fields = await stdinFields(options);
+      const summary = requireValue(
+        close,
+        pickString(fields, "summary", options.summary),
+        "--summary <summary>",
+      );
+      const closed = await withEngzero((ez) =>
+        ez.changeSets.close(id, summary, cliWriteOptions(fields, options)),
       );
 
       console.log(formatChangeSetUpdate(closed, options));
     });
+}
+
+function parseRisk(value: string): RiskLevel {
+  if ((RISK_LEVELS as readonly string[]).includes(value)) {
+    return value as RiskLevel;
+  }
+
+  throw new RuntimeError(
+    `Invalid risk level: ${value}. Expected one of: ${RISK_LEVELS.join(", ")}.`,
+    "invalid-risk-level",
+  );
 }
 
 function parseCount(value: string, label: string): number {
@@ -261,133 +361,26 @@ function parseCount(value: string, label: string): number {
   return count;
 }
 
-function parseChoice<T extends string>(
-  value: string,
-  allowed: readonly T[],
-  label: string,
-): T {
-  if ((allowed as readonly string[]).includes(value)) {
-    return value as T;
+function parseRunnerExit(fromStdin: unknown, flag: string | undefined): number | null | undefined {
+  if (fromStdin === null || typeof fromStdin === "number") {
+    return fromStdin;
   }
-
-  throw new RuntimeError(
-    `Invalid ${label}: ${value}. Expected one of: ${allowed.join(", ")}.`,
-    `invalid-${label.replace(/ /g, "-")}`,
-  );
-}
-
-export function formatChangeSetCreate(
-  changeSet: ChangeSet,
-  options: JsonOption = {},
-): string {
-  if (options.json) {
-    return JSON.stringify(changeSet, null, 2);
+  if (flag === undefined) {
+    return undefined;
   }
-
-  return [
-    `Created change set: ${changeSet.id}`,
-    `Note: ${changeSet.obsidianPath}`,
-  ].join("\n");
-}
-
-export function formatChangeSetUpdate(
-  changeSet: ChangeSet,
-  options: JsonOption = {},
-): string {
-  if (options.json) {
-    return JSON.stringify(changeSet, null, 2);
-  }
-
-  return `Updated change set: ${changeSet.id} (status: ${changeSet.status})`;
-}
-
-export function formatChangeSetList(
-  changeSets: ChangeSetSummary[],
-  options: JsonOption = {},
-): string {
-  if (options.json) {
-    return JSON.stringify(changeSets, null, 2);
-  }
-
-  if (changeSets.length === 0) {
-    return "No change sets found.";
-  }
-
-  return changeSets
-    .map((changeSet) =>
-      [
-        changeSet.id,
-        changeSet.status,
-        changeSet.riskLevel,
-        changeSet.projectId,
-        changeSet.title,
-      ].join("\t"),
-    )
-    .join("\n");
-}
-
-export function formatChangeSet(
-  changeSet: ChangeSet,
-  options: JsonOption = {},
-): string {
-  if (options.json) {
-    return JSON.stringify(changeSet, null, 2);
-  }
-
-  const lines = [
-    "Change Set",
-    `  id: ${changeSet.id}`,
-    `  title: ${changeSet.title}`,
-    `  goal: ${changeSet.goal}`,
-    `  project: ${changeSet.projectId}`,
-    `  status: ${changeSet.status}`,
-    `  risk: ${changeSet.riskLevel}`,
-    `  source: ${changeSet.source}`,
-    `  created: ${changeSet.createdAt}`,
-    `  updated: ${changeSet.updatedAt}`,
-  ];
-
-  if (changeSet.closedAt !== undefined) {
-    lines.push(`  closed: ${changeSet.closedAt}`);
-  }
-
-  lines.push(
-    `  plan items: ${changeSet.plan.length}`,
-    `  files changed: ${changeSet.filesChanged.length}`,
-    `  validations: ${changeSet.validationCount ?? changeSet.testsRun.length}`,
-    `  events: ${changeSet.eventCount ?? changeSet.events.length}`,
-    `  note: ${changeSet.obsidianPath}`,
-  );
-
-  if (changeSet.reviewSummary !== undefined) {
-    lines.push(`  review: ${changeSet.reviewSummary}`);
-  }
-
-  // The event log pages the timeline. The state.json backend never did, and
-  // its output stays as it was.
-  if (changeSet.eventCount !== undefined) {
-    const links = Object.entries(changeSet.links ?? {});
-    if (links.length > 0) {
-      lines.push(`  links: ${links.map(([name, value]) => `${name}=${value}`).join(" ")}`);
-    }
-    lines.push(
-      "",
-      `Events (${changeSet.events.length} of ${changeSet.eventCount})`,
-      ...changeSet.events.map(formatEventLine),
+  const code = Number(flag);
+  if (!Number.isInteger(code)) {
+    throw new RuntimeError(
+      `Invalid --runner-exit: ${flag}. Expected a whole number.`,
+      "invalid-runner-exit",
     );
-    if (typeof changeSet.eventsCursor === "string") {
-      lines.push(`Older events: --cursor ${changeSet.eventsCursor}`);
-    }
   }
 
-  return lines.join("\n");
+  return code;
 }
 
-function formatEventLine(event: ChangeSet["events"][number]): string {
-  const flags =
-    event.flags === undefined || event.flags.length === 0
-      ? ""
-      : `  (flagged: ${event.flags.join(", ")})`;
-
-  return `  ${event.timestamp} [${event.type}] ${event.message}${flags}`;
+function withoutUndefined<T extends Record<string, unknown>>(value: T): T {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, field]) => field !== undefined),
+  ) as T;
 }

@@ -30,6 +30,8 @@ export type Cause = {
   promptRef?: string;
   model?: string;
   compactionEpoch?: number;
+  /** The write path: `cli` for shell arguments, `cli-stdin`, `mcp`, or `sdk`. */
+  via?: string;
 };
 
 export type EntryBody = Record<string, unknown> & { text?: string };

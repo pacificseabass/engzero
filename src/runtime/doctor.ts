@@ -20,6 +20,8 @@ export type DoctorReport = {
   /** Kinds the rules do not know by name, most frequent first. */
   unrecognizedKinds?: Array<{ kind: string; count: number }>;
   imports?: Array<ImportRecord & { importedAt: string }>;
+  /** Entries written through shell arguments whose text looks mangled by the shell. */
+  shellDamaged?: number;
   verification?: StateJsonVerification;
   /** Things worth acting on. Empty when all is well. */
   warnings: string[];
@@ -60,6 +62,19 @@ export async function runDoctor(
     report.imports = (await engine.query({ target: IMPORT_TARGET, limit: 100 })).entries.map(
       ({ entry }) => ({ ...(entry.body as unknown as ImportRecord), importedAt: entry.ts }),
     );
+
+    const shellTexts = await engine.select<{ text: string }>(
+      "SELECT json_extract(body, '$.text') AS text FROM entries " +
+        "WHERE json_extract(cause, '$.via') = 'cli' AND json_extract(body, '$.text') IS NOT NULL",
+    );
+    report.shellDamaged = shellTexts.filter((row) => looksShellDamaged(row.text)).length;
+    if (report.shellDamaged > 0) {
+      report.warnings.push(
+        `${report.shellDamaged} entr${report.shellDamaged === 1 ? "y" : "ies"} written through ` +
+          "shell arguments contain a literal \\n, an unexpanded $VAR, or unbalanced quotes. " +
+          "Pass text with --json-stdin or over MCP, where no shell touches it.",
+      );
+    }
 
     if (sync.damaged > 0) {
       report.warnings.push(
@@ -106,6 +121,22 @@ export async function runDoctor(
   }
 }
 
+/**
+ * Signs that text passed as a shell argument did not arrive as intended: an
+ * escape that was never interpreted, a variable that was never expanded, or
+ * a quote left open.
+ */
+export function looksShellDamaged(text: string): boolean {
+  const count = (pattern: RegExp) => (text.match(pattern) ?? []).length;
+
+  return (
+    /\\[nt]/.test(text) ||
+    /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/.test(text) ||
+    count(/"/g) % 2 === 1 ||
+    count(/`/g) % 2 === 1
+  );
+}
+
 export function formatDoctorReport(report: DoctorReport): string {
   const lines = [`State: ${report.state.type} at ${report.state.path}`];
   const counters = report.counters;
@@ -124,6 +155,7 @@ export function formatDoctorReport(report: DoctorReport): string {
         (flags.length > 0 ? ` (${flags.join(", ")})` : ""),
     );
     lines.push(`  open conflicts: ${counters.conflictsOpen ?? 0}`);
+    lines.push(`  shell-damaged text: ${report.shellDamaged ?? 0}`);
   }
   if (report.unrecognizedKinds !== undefined && report.unrecognizedKinds.length > 0) {
     lines.push(

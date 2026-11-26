@@ -353,11 +353,200 @@ describe("reading the event log from the CLI", () => {
     for (const args of [["log", "query"], ["index", "rebuild"]]) {
       const result = await run(args);
       expect(result.code).toBe(1);
-      expect(result.stderr).toContain("ConfigError: This command needs the event log.");
+      expect(result.stderr).toContain("ConfigError: This needs the event log.");
     }
     const doctor = await run(["doctor"]);
     expect(doctor.code).toBe(0);
     expect(doctor.stdout).toContain("State: json at ");
     expect(doctor.stdout).toContain("warning: State is a state.json file.");
+  }, 120_000);
+});
+
+describe("writing through the CLI without shell quoting", () => {
+  async function seeded() {
+    const fixture = await createCliFixture();
+    await fixture.json("project", "init", "demo");
+    const created = await fixture.json<ChangeSet>(
+      "change-set", "create", "--project", "demo", "--goal", "Take JSON",
+    );
+    const stdin = async <T>(args: string[], value: unknown): Promise<T> => {
+      const result = await fixture.run([...args, "--json-stdin", "--json"], {
+        stdin: JSON.stringify(value),
+      });
+      expect(result.stderr).toBe("");
+      expect(result.code).toBe(0);
+
+      return JSON.parse(result.stdout) as T;
+    };
+
+    return { ...fixture, id: created.id, stdin };
+  }
+
+  it("takes every mutating command's values as JSON on stdin", async () => {
+    const { id, stdin, json } = await seeded();
+    // Text no shell would pass through intact.
+    const message = 'He said "it\'s $HOME\\n", then `rm -rf` on a new line:\nline two';
+
+    const project = await stdin<ProjectManifest>(["project", "init"], {
+      projectId: "from-stdin",
+      name: 'Quoted "name"',
+      riskProfile: "high",
+    });
+    expect(project).toMatchObject({ projectId: "from-stdin", name: 'Quoted "name"', riskProfile: "high" });
+
+    const second = await stdin<ChangeSet>(["change-set", "create"], {
+      projectId: "from-stdin",
+      goal: message,
+      title: "From stdin",
+      riskLevel: "low",
+      source: "daemon",
+      branch: "feature-x",
+      pr: "8912",
+    });
+    expect(second).toMatchObject({
+      goal: message,
+      source: "daemon",
+      riskLevel: "low",
+      links: { branch: "feature-x", pr: "8912" },
+    });
+
+    await stdin(["change-set", "status", id], { status: "planning" });
+    await stdin(["change-set", "event", id], {
+      message,
+      type: "decision",
+      data: { nested: { "weird key": [1, "two", null] } },
+      cause: { actionTs: "2026-01-02T03:04:05.000Z", toolCall: "toolu_1" },
+    });
+    await stdin(["change-set", "plan", "add", id], { item: 'Item with "quotes"' });
+    await stdin(["change-set", "file", "add", id], { path: "src/with space/$file.ts" });
+    await stdin(["change-set", "validation", "add", id], {
+      kind: "playwright_e2e",
+      verdict: "failed",
+      runnerExit: 0,
+      summary: "2 of 40 failed",
+      reason: "Assertions failed though the runner exited 0",
+      executedBy: "ci",
+      evidenceUri: "file:///tmp/report.html",
+    });
+    const closed = await stdin<ChangeSet>(["change-set", "close", id], { summary: message });
+
+    expect(closed).toMatchObject({
+      status: "closed",
+      reviewSummary: message,
+      plan: ['Item with "quotes"'],
+      filesChanged: ["src/with space/$file.ts"],
+      testsRun: [{ kind: "playwright_e2e", verdict: "failed", runnerExit: 0, executedBy: "ci" }],
+    });
+    const decision = closed.events.find((event) => event.type === "decision");
+    expect(decision).toMatchObject({
+      message,
+      timestamp: "2026-01-02T03:04:05.000Z",
+      data: { nested: { "weird key": [1, "two", null] } },
+    });
+
+    // The entry records how it arrived, and the caller's cause is kept.
+    type Page = { entries: Array<{ entry: { cause: Record<string, unknown> } }> };
+    const page = await json<Page>("log", "query", "--change-set", id, "--kind", "decision");
+    expect(page.entries[0]?.entry.cause).toMatchObject({ via: "cli-stdin", toolCall: "toolu_1" });
+  }, 120_000);
+
+  it("is a no-op when a write is retried with its idempotency key", async () => {
+    const { id, stdin } = await seeded();
+    const write = { message: "once", idemKey: "tool-call-1" };
+
+    await stdin(["change-set", "event", id], write);
+    const again = await stdin<ChangeSet>(["change-set", "event", id], write);
+
+    expect(again.eventCount).toBe(2);
+  }, 120_000);
+
+  it("accepts kinds, statuses and validation kinds it has never heard of", async () => {
+    const { id, run, json } = await seeded();
+
+    const event = await run(["change-set", "event", id, "--message", "What happened", "--type", "postmortem"]);
+    expect(event).toMatchObject({
+      code: 0,
+      stderr: "",
+      stdout: `Updated change set: ${id} (status: created)\nRecorded and flagged: unknown-kind\n`,
+    });
+    const status = await run(["change-set", "status", id, "blocked_on_review"]);
+    expect(status.stdout).toBe(
+      `Updated change set: ${id} (status: blocked_on_review)\nRecorded and flagged: off-lifecycle\n`,
+    );
+    const validated = await json<ChangeSet>(
+      "change-set", "validation", "add", id, "--kind", "mutation_score", "--verdict", "inconclusive",
+      "--summary", "62% killed", "--runner-exit", "3",
+    );
+    expect(validated.testsRun[0]).toMatchObject({
+      kind: "mutation_score",
+      verdict: "inconclusive",
+      runnerExit: 3,
+    });
+
+    // Risk is still a closed set, and required values are still required.
+    expect(await run(["change-set", "create", "--project", "demo", "--goal", "x", "--risk", "extreme"])).toMatchObject({
+      code: 1,
+      stderr: "RuntimeError: Invalid risk level: extreme. Expected one of: low, medium, high.\n",
+    });
+    expect(await run(["change-set", "event", id])).toMatchObject({
+      code: 1,
+      stderr: "error: required option '--message <message>' not specified\n",
+    });
+    expect(await run(["change-set", "status", id])).toMatchObject({
+      code: 1,
+      stderr: "error: required option '<status>' not specified\n",
+    });
+  }, 120_000);
+
+  it("rejects stdin that is not one JSON object", async () => {
+    const { id, run } = await seeded();
+
+    for (const stdin of ["", "not json", "[1, 2]"]) {
+      const result = await run(["change-set", "event", id, "--json-stdin"], { stdin });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(/^RuntimeError: --json-stdin /);
+    }
+    const wrongType = await run(["change-set", "event", id, "--json-stdin"], {
+      stdin: JSON.stringify({ message: 42 }),
+    });
+    expect(wrongType.stderr).toBe('RuntimeError: "message" in --json-stdin must be a string.\n');
+  }, 120_000);
+
+  it("appends an arbitrary entry given on stdin", async () => {
+    const { id, run } = await seeded();
+    const entry = {
+      target: `ledger/${id}/events`,
+      kind: "force_push",
+      body: { text: "Force-pushed feature-x", data: { from: "abc", to: "def" } },
+      cause: { actionTs: "2026-01-01T00:00:00.000Z", branch: "feature-x" },
+      idemKey: "hook-1",
+    };
+
+    const first = await run(["log", "emit"], { stdin: JSON.stringify(entry) });
+    expect(first.stdout).toMatch(
+      new RegExp(`^Appended [0-9a-f]{20} to ledger/${id}/events \\(seq \\d+\\)\\nRecorded and flagged: unknown-kind\\n$`),
+    );
+    const again = await run(["log", "emit"], { stdin: JSON.stringify(entry) });
+    expect(again.stdout).toMatch(/^Already written: [0-9a-f]{20}\n/);
+
+    const bad = await run(["log", "emit"], { stdin: JSON.stringify({ kind: "note" }) });
+    expect(bad).toMatchObject({ code: 1, stderr: 'RuntimeError: "target" must be a non-empty string.\n' });
+  }, 120_000);
+
+  it("counts text that a shell argument mangled, and only that", async () => {
+    const { id, run, stdin } = await seeded();
+    await run(["change-set", "event", id, "--message", "line one\\nline two"]);
+    await run(["change-set", "event", id, "--message", "cost was $TOTAL"]);
+    await run(["change-set", "event", id, "--message", "clean text"]);
+    // The same characters sent as JSON are what the caller meant.
+    await stdin(["change-set", "event", id], { message: "literal \\n and $TOTAL on purpose" });
+
+    const report = await run(["doctor"]);
+
+    expect(report.stdout).toContain("  shell-damaged text: 2\n");
+    expect(report.stdout).toContain(
+      "warning: 2 entries written through shell arguments contain a literal \\n, an unexpanded $VAR, " +
+        "or unbalanced quotes. Pass text with --json-stdin or over MCP, where no shell touches it.\n",
+    );
   }, 120_000);
 });

@@ -1,11 +1,11 @@
 import { type Command } from "commander";
 
 import { changeSetKey } from "../../consumers/ledger/ledgerTypes.js";
-import type { Engine } from "../../engine/engine.js";
+import type { EmitInput } from "../../engine/engine.js";
+import type { Cause, EntryBody, Tier } from "../../engine/entry.js";
 import type { EntryPage, EntryQuery, ProjectedEntry } from "../../engine/projection/queries.js";
-import type { Runtime } from "../../runtime/createRuntime.js";
-import { ConfigError, RuntimeError } from "../../util/errors.js";
-import { withRuntime } from "../runtime.js";
+import { RuntimeError } from "../../util/errors.js";
+import { readJsonStdin, withEngzero } from "../runtime.js";
 
 type LogQueryOptions = {
   prefix?: string;
@@ -31,19 +31,6 @@ type LogQueryOptions = {
   cursor?: string;
   json?: boolean;
 };
-
-/** The event log, or a clear error when state is still a `state.json`. */
-export function requireEngine(runtime: Runtime): Engine {
-  if (runtime.engine === undefined) {
-    throw new ConfigError(
-      'This command needs the event log. Set state.type to "log" in the config ' +
-        "and import the existing file with `engzero import state-json`.",
-      "needs-event-log",
-    );
-  }
-
-  return runtime.engine;
-}
 
 export function addLogSubcommand(program: Command): void {
   const log = program.command("log").description("Read the event log");
@@ -75,13 +62,98 @@ export function addLogSubcommand(program: Command): void {
     .option("--json", "Print entries as JSON")
     .action(async (options: LogQueryOptions) => {
       const query = toEntryQuery(options);
-      const page = await withRuntime((runtime) => requireEngine(runtime).query(query));
+      const page = await withEngzero((ez) => ez.query(query));
       // "Last N" is read newest first and shown oldest first.
       const shown: EntryPage =
         query.order === "desc" ? { ...page, entries: [...page.entries].reverse() } : page;
 
       console.log(formatEntryPage(shown, options));
     });
+
+  log
+    .command("emit")
+    .description("Append one entry given as a JSON object on stdin")
+    .option("--json", "Print the result as JSON")
+    .action(async (options: { json?: boolean }) => {
+      const input = toEmitInput(await readJsonStdin());
+      const result = await withEngzero((ez) => ez.emit(input));
+
+      if (options.json) {
+        console.log(JSON.stringify(result, null, 2));
+
+        return;
+      }
+      const lines = [
+        result.duplicate
+          ? `Already written: ${result.entry.id}`
+          : `Appended ${result.entry.id} to ${result.entry.target} (seq ${result.entry.seq})`,
+      ];
+      if (result.flags.length > 0) {
+        lines.push(`Recorded and flagged: ${result.flags.map((flag) => flag.reason).join(", ")}`);
+      }
+      if (result.conflict !== null) {
+        lines.push("Conflict: written without having seen the current head.");
+      }
+      console.log(lines.join("\n"));
+    });
+}
+
+const TIERS: readonly string[] = ["ephemeral", "session", "durable"];
+
+/**
+ * Check the shape of an entry given on stdin. Kind and target are open; only
+ * what the engine itself needs is checked.
+ */
+export function toEmitInput(fields: Record<string, unknown>): EmitInput {
+  const text = (name: string): string => {
+    const value = fields[name];
+    if (typeof value !== "string" || value.length === 0) {
+      throw new RuntimeError(`"${name}" must be a non-empty string.`, "invalid-json-stdin");
+    }
+
+    return value;
+  };
+  const object = (name: string): Record<string, unknown> | undefined => {
+    const value = fields[name];
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      throw new RuntimeError(`"${name}" must be an object.`, "invalid-json-stdin");
+    }
+
+    return value as Record<string, unknown>;
+  };
+
+  const input: EmitInput = {
+    target: text("target"),
+    kind: text("kind"),
+    cause: { ...(object("cause") as Cause | undefined), via: "cli-stdin" },
+  };
+  const body = object("body");
+  if (body !== undefined) {
+    input.body = body as EntryBody;
+  }
+  if (fields.base === null || typeof fields.base === "string") {
+    input.base = fields.base;
+  }
+  if (Array.isArray(fields.parents) && fields.parents.every((id) => typeof id === "string")) {
+    input.parents = fields.parents as string[];
+  }
+  if (typeof fields.tier === "string") {
+    if (!TIERS.includes(fields.tier)) {
+      throw new RuntimeError(`"tier" must be one of: ${TIERS.join(", ")}.`, "invalid-json-stdin");
+    }
+    input.tier = fields.tier as Tier;
+  }
+  if (typeof fields.private === "boolean") {
+    input.private = fields.private;
+  }
+  if (typeof fields.idemKey === "string") {
+    input.idemKey = fields.idemKey;
+  }
+
+  return input;
 }
 
 export function toEntryQuery(options: LogQueryOptions): EntryQuery {
