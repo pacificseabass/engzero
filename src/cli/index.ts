@@ -13,6 +13,7 @@ import { addChangeSetSubcommand } from "./commands/changeSet.js";
 import { addImportSubcommand } from "./commands/import.js";
 import { addIndexSubcommand } from "./commands/indexCommand.js";
 import { addLogSubcommand } from "./commands/log.js";
+import { addMcpSubcommand } from "./commands/mcp.js";
 import { formatError, RuntimeError } from "../util/errors.js";
 
 // Resolves from both src/cli (tsx) and dist/cli (built output).
@@ -52,6 +53,7 @@ async function runCli(): Promise<void> {
   addImportSubcommand(program);
   addLogSubcommand(program);
   addIndexSubcommand(program);
+  addMcpSubcommand(program);
 
   await program.parseAsync(process.argv);
 }

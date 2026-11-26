@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 
 import { renderChangeSetNote } from "../../src/changeSets/changeSetRenderer.js";
@@ -23,6 +23,10 @@ const tsxCli = require.resolve("tsx/cli");
 const cliPath = join(projectRoot, "src", "cli", "index.ts");
 const { version } = require(join(projectRoot, "package.json")) as { version: string };
 const tempDirs: string[] = [];
+
+// Each test spawns the CLI more than a dozen times. That fits in the default
+// five seconds on a fast machine and not reliably on a CI runner.
+vi.setConfig({ testTimeout: 60_000 });
 
 afterEach(async () => {
   await Promise.all(tempDirs.map((path) => rm(path, { recursive: true, force: true })));
