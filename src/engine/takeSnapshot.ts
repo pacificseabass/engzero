@@ -1,3 +1,4 @@
+import { bloomAdd } from "./bloom.js";
 import { canonicalJson, sha256Hex } from "./canonical.js";
 import type { Entry, WriterId } from "./entry.js";
 import {
@@ -7,7 +8,7 @@ import {
   pendingEntries,
 } from "./fold/fold.js";
 import { MemoryFoldStore, type RuleRegistry } from "./fold/rules.js";
-import { type Snapshot, subsumedIds } from "./snapshot.js";
+import { type Snapshot, coveredBy } from "./snapshot.js";
 
 const SNAPSHOT_ID_LENGTH = 20;
 
@@ -87,8 +88,7 @@ export function takeSnapshot(input: TakeSnapshotInput): Snapshot | null {
 
   const store =
     winner === null ? new MemoryFoldStore() : MemoryFoldStore.from(winner.state);
-  const alreadyCovered = winner === null ? new Set<string>() : subsumedIds(winner);
-  applyOrdered(store, rules, subsumed, (id) => alreadyCovered.has(id));
+  applyOrdered(store, rules, subsumed, coveredBy(winner));
 
   const mergedHwm: Record<WriterId, number> = { ...(winner?.hwm ?? {}) };
   for (const [writer, seq] of hwm) {
@@ -125,5 +125,9 @@ export function takeSnapshot(input: TakeSnapshotInput): Snapshot | null {
         .filter((item) => item.entry.tier === "durable")
         .map((item) => ({ entry: item.entry, clock: item.clock })),
     ],
+    bloom: bloomAdd(
+      winner?.bloom ?? [],
+      subsumed.map((item) => item.entry.id),
+    ),
   };
 }

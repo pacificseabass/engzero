@@ -15,6 +15,7 @@ import { addIndexSubcommand } from "./commands/indexCommand.js";
 import { addLeaseSubcommands } from "./commands/lease.js";
 import { addLogSubcommand } from "./commands/log.js";
 import { addMcpSubcommand } from "./commands/mcp.js";
+import { addSyncSubcommands } from "./commands/sync.js";
 import { formatError, RuntimeError } from "../util/errors.js";
 
 // Resolves from both src/cli (tsx) and dist/cli (built output).
@@ -55,6 +56,7 @@ async function runCli(): Promise<void> {
   addLogSubcommand(program);
   addIndexSubcommand(program);
   addLeaseSubcommands(program);
+  addSyncSubcommands(program);
   addMcpSubcommand(program);
 
   await program.parseAsync(process.argv);

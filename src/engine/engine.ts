@@ -9,8 +9,10 @@ import {
   type WriterId,
   deriveEntryId,
 } from "./entry.js";
+import { type OrderedEntry, REBASE_KIND, REBASE_TARGET } from "./fold/fold.js";
 import type { Conflict, Flag, Head, RuleRegistry, SqlValue } from "./fold/rules.js";
 import { Log } from "./log.js";
+import { isPrunable } from "./prune.js";
 import { Projection, type SegmentProgress, progressKey } from "./projection/projection.js";
 import {
   type EntryPage,
@@ -23,9 +25,24 @@ import {
   listFlags,
   queryEntries,
 } from "./projection/queries.js";
-import type { WritableSegmentStore } from "./segments/segmentStore.js";
-import type { Snapshot } from "./snapshot.js";
-import { type WriterIdentity, captureCause, formatWriterId } from "./writer.js";
+import { planRebase } from "./rebase.js";
+import type { SegmentRef, WritableSegmentStore } from "./segments/segmentStore.js";
+import {
+  type Snapshot,
+  type SnapshotRef,
+  archiveEntries,
+  chooseSnapshotRef,
+  dominates,
+  isSubsumed,
+  snapshotRef,
+} from "./snapshot.js";
+import { takeSnapshot } from "./takeSnapshot.js";
+import {
+  type WriterIdentity,
+  captureCause,
+  formatWriterId,
+  systemWriter,
+} from "./writer.js";
 
 export type EngineOptions = {
   store: WritableSegmentStore;
@@ -87,7 +104,43 @@ export type SyncResult = {
   refolded: boolean;
   /** Lines in segments that could not be read as entries. */
   damaged: number;
+  /** Entries of this machine that were given clocks above a newly adopted snapshot. */
+  rebased: number;
 };
+
+export type CompactOptions = {
+  /** How old a covered entry must be before its raw log line is deleted. */
+  retentionMs?: number;
+  /** Take the snapshot but delete nothing. */
+  keepSegments?: boolean;
+};
+
+export type CompactResult = {
+  /** The snapshot taken, or null when there was nothing new to cover. */
+  snapshot: { id: string; clock: number; covered: number; retained: number } | null;
+  /** Segments deleted because the snapshot covers them and they aged out. */
+  prunedSegments: number;
+  /** Older snapshots deleted because the adopted one covers everything they did. */
+  removedSnapshots: number;
+};
+
+/** Where this machine stands relative to the log directory. */
+export type SyncStatus = {
+  writers: Array<{
+    writer: string;
+    /** Highest seq found in the writer's segments. */
+    seen: number;
+    /** Highest seq folded into the index. */
+    applied: number;
+  }>;
+  snapshot: { id: string; clock: number; takenAt: string } | null;
+  /** Other snapshots present that the adopted one does not cover. */
+  otherSnapshots: number;
+  conflictsOpen: number;
+};
+
+export const DEFAULT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_REBASE_ROUNDS = 5;
 
 /**
  * The log, its projection, and one writer. Everything a consumer does goes
@@ -100,11 +153,16 @@ export class Engine {
   readonly host: string;
   private readonly store: WritableSegmentStore;
   private readonly log: Log;
+  /** The machine's own writer, for records the engine writes on its own behalf. */
+  private readonly systemLog: Log;
+  private readonly rules: RuleRegistry;
   private readonly projection: Projection;
+  private readonly snapshotCache = new Map<string, Snapshot>();
   private readonly now: () => Date;
   private readonly captureCause: () => Promise<Cause>;
   private readonly listeners = new Set<ChangeListener>();
   private ready: Promise<void> | null = null;
+  private openingSync: SyncResult | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private notifying = 0;
   /** Highest index row `poll` has looked at. */
@@ -117,6 +175,8 @@ export class Engine {
     this.host = options.writer.host;
     this.store = options.store;
     this.log = new Log(options.store, this.writer);
+    this.systemLog = new Log(options.store, formatWriterId(systemWriter(this.host)));
+    this.rules = options.rules;
     this.projection = new Projection({ path: options.indexPath, rules: options.rules });
     this.now = options.now ?? (() => new Date());
     this.captureCause = options.captureCause ?? (() => captureCause());
@@ -194,9 +254,12 @@ export class Engine {
    */
   sync(): Promise<SyncResult> {
     return this.serialize(async () => {
+      // Opening catches up already. Report that, instead of the nothing a
+      // second pass straight after it would find.
+      const opening = this.ready === null;
       await this.prepare();
 
-      return this.catchUp();
+      return opening && this.openingSync !== null ? this.openingSync : this.catchUp();
     });
   }
 
@@ -229,6 +292,125 @@ export class Engine {
 
       return entries.length;
     });
+  }
+
+  /**
+   * Fold everything that can be frozen into a snapshot, then delete the raw
+   * segments it covers once they are older than the retention window.
+   *
+   * Durable entries stay in the snapshot, so history survives. A machine
+   * never deletes an entry no snapshot has covered.
+   */
+  compact(options: CompactOptions = {}): Promise<CompactResult> {
+    return this.serialize(async () => {
+      await this.prepare();
+      await this.catchUp();
+
+      const now = this.now();
+      const { all, winner } = await this.loadSnapshots();
+      const pending = await this.readPending(winner);
+      const taken = takeSnapshot({
+        winner,
+        entries: [...pending.entries, ...archiveEntries(all, winner)],
+        rules: this.rules,
+        takenBy: this.systemLog.writer,
+        takenAt: now.toISOString(),
+      });
+
+      const adopted = taken ?? winner;
+      if (taken !== null) {
+        await this.store.writeSnapshot(taken);
+        this.snapshotCache.set(taken.id, taken);
+      }
+
+      let removedSnapshots = 0;
+      let prunedSegments = 0;
+      if (adopted !== null) {
+        for (const snapshot of all) {
+          // Everything it covered is in the adopted one, entries included.
+          if (snapshot.id !== adopted.id && dominates(adopted, snapshot)) {
+            await this.store.removeSnapshot(snapshotRef(snapshot));
+            this.snapshotCache.delete(snapshot.id);
+            removedSnapshots += 1;
+          }
+        }
+        if (options.keepSegments !== true) {
+          prunedSegments = await this.prune(
+            adopted,
+            now.getTime(),
+            options.retentionMs ?? DEFAULT_RETENTION_MS,
+          );
+        }
+      }
+      if (taken !== null) {
+        const docs = await this.refold();
+        await this.notify({ source: "sync", entries: [], docs });
+      }
+
+      return {
+        snapshot:
+          taken === null
+            ? null
+            : {
+                id: taken.id,
+                clock: taken.clock,
+                covered: Object.values(taken.hwm).reduce((total, seq) => total + seq, 0),
+                retained: taken.entries.length,
+              },
+        prunedSegments,
+        removedSnapshots,
+      };
+    });
+  }
+
+  /**
+   * Whether a snapshot is due: there is something to cover, and it has been
+   * `cadenceMs` since the last snapshot, or since the log began if there is
+   * none yet.
+   */
+  async compactionDue(cadenceMs: number): Promise<boolean> {
+    await this.prepare();
+    const oldest = this.projection.get<{ ts: string | null }>(
+      "SELECT MIN(ts) AS ts FROM entries WHERE frozen = 0",
+    )?.ts;
+    if (oldest === undefined || oldest === null) {
+      return false;
+    }
+    const since = this.projection.snapshotInfo()?.takenAt || oldest;
+
+    return this.now().getTime() - Date.parse(since) >= cadenceMs;
+  }
+
+  /** How far the index is behind the log directory, and which snapshot it folds from. */
+  async status(): Promise<SyncStatus> {
+    await this.prepare();
+    const applied = new Map(
+      this.projection
+        .all<{ writer: string; last_seq: number }>("SELECT writer, last_seq FROM writers")
+        .map((row) => [row.writer, row.last_seq]),
+    );
+    const refs = await this.store.listSnapshots();
+    const winner = chooseSnapshotRef(refs, this.rules.version);
+    const hwm = winner === null ? {} : ((await this.snapshot(winner))?.hwm ?? {});
+    const writers: SyncStatus["writers"] = [];
+
+    for (const writer of await this.store.listWriters()) {
+      let seen = hwm[writer] ?? 0;
+      const segments = await this.store.listSegments(writer);
+      const last = segments[segments.length - 1];
+      if (last !== undefined) {
+        const { entries } = await this.store.read(last);
+        seen = Math.max(seen, entries[entries.length - 1]?.seq ?? last.seqStart - 1);
+      }
+      writers.push({ writer, seen, applied: Math.max(applied.get(writer) ?? 0, hwm[writer] ?? 0) });
+    }
+
+    return {
+      writers,
+      snapshot: this.projection.snapshotInfo(),
+      otherSnapshots: refs.filter((ref) => ref.id !== winner?.id).length,
+      conflictsOpen: (await this.counters()).conflictsOpen ?? 0,
+    };
   }
 
   /** Throw the projection away and fold the whole log again. */
@@ -314,6 +496,11 @@ export class Engine {
     };
   }
 
+  /** Whether this engine has opened anything. Closing an unused one should stay free. */
+  wasUsed(): boolean {
+    return this.ready !== null;
+  }
+
   /** Close this writer's open segment and the index. */
   async close(): Promise<void> {
     await this.queue.catch(() => undefined);
@@ -333,7 +520,7 @@ export class Engine {
     if (this.ready === null) {
       this.ready = (async () => {
         this.projection.open();
-        await this.catchUp();
+        this.openingSync = await this.catchUp();
         this.markSeen();
       })();
       this.ready.catch(() => {
@@ -352,13 +539,26 @@ export class Engine {
   }
 
   private async catchUp(): Promise<SyncResult> {
-    if (this.projection.isDirty()) {
+    const refs = await this.store.listSnapshots();
+    const winnerRef = chooseSnapshotRef(refs, this.rules.version);
+    const archiveKey = refs
+      .filter((ref) => ref.id !== winnerRef?.id)
+      .map((ref) => ref.id)
+      .sort()
+      .join(",");
+
+    // A snapshot arrived, or the one this index was built on is gone. The
+    // common case reads no snapshot file at all: the names say enough.
+    const snapshotChanged = (winnerRef?.id ?? null) !== this.projection.snapshotId();
+    if (this.projection.isDirty() || snapshotChanged) {
       const docs = await this.refold();
+      const rebased = await this.rebaseStragglers();
       await this.notify({ source: "sync", entries: [], docs });
 
-      return { entries: 0, refolded: true, damaged: 0 };
+      return { entries: 0, refolded: true, damaged: 0, rebased };
     }
 
+    const winner = winnerRef === null ? null : await this.snapshot(winnerRef);
     const stamps = this.projection.writerStamps();
     const progress = this.projection.segmentProgress();
     const stillOpen = new Set(
@@ -394,18 +594,29 @@ export class Engine {
       seenStamps.set(writer, stamp);
     }
 
-    if (fresh.length === 0 && updates.length === 0 && seenStamps.size === 0) {
-      return { entries: 0, refolded: false, damaged };
+    // Snapshots this machine did not adopt still hold entries it may lack.
+    const archivesChanged = archiveKey !== (this.projection.note("archives") ?? "");
+    if (archivesChanged) {
+      fresh.push(...archiveEntries((await this.loadSnapshots()).all, winner));
     }
 
-    const unseen = fresh.filter((entry) => !this.projection.has(entry.id));
-    const outcome = this.projection.apply(fresh, updates);
+    if (fresh.length === 0 && updates.length === 0 && seenStamps.size === 0 && !archivesChanged) {
+      return { entries: 0, refolded: false, damaged, rebased: 0 };
+    }
+
+    // What the snapshot covers is already in its state. Raw copies of those
+    // entries may still be on disk until they are pruned.
+    const uncovered = winner === null ? fresh : fresh.filter((entry) => !isSubsumed(winner, entry));
+    const unseen = uncovered.filter((entry) => !this.projection.has(entry.id));
+    const outcome = this.projection.apply(uncovered, updates);
     this.projection.setWriterStamps(seenStamps);
+    this.projection.setNote("archives", archiveKey);
 
     let docs = outcome.changedDocs;
     if (outcome.dirty) {
       docs = await this.refold();
     }
+    const rebased = await this.rebaseStragglers();
     if (unseen.length > 0) {
       // Announced here, so a later poll must not announce them again.
       for (const entry of unseen) {
@@ -414,7 +625,7 @@ export class Engine {
       await this.notify({ source: "sync", entries: unseen, docs });
     }
 
-    return { entries: unseen.length, refolded: outcome.dirty, damaged };
+    return { entries: unseen.length, refolded: outcome.dirty, damaged, rebased };
   }
 
   /**
@@ -428,28 +639,23 @@ export class Engine {
         .map((row) => [row.key, row.value]),
     );
 
-    const snapshot = await this.adoptedSnapshot();
-    const entries: Entry[] = [];
-    const updates: SegmentProgress[] = [];
-    const stamps = new Map<string, string>();
+    const { all, winner } = await this.loadSnapshots();
+    const pending = await this.readPending(winner);
 
-    for (const writer of await this.store.listWriters()) {
-      stamps.set(writer, await this.store.stamp(writer));
-      const covered = snapshot?.hwm[writer] ?? 0;
-      for (const ref of await this.store.listSegments(writer, covered + 1)) {
-        const read = await this.store.read(ref);
-        entries.push(...read.entries);
-        updates.push({
-          writer,
-          seqStart: ref.seqStart,
-          nextOffset: read.nextOffset,
-          closed: !ref.open,
-        });
-      }
-    }
-
-    this.projection.rebuild(entries, snapshot, updates);
-    this.projection.setWriterStamps(stamps);
+    this.projection.rebuild(
+      [...pending.entries, ...archiveEntries(all, winner)],
+      winner,
+      pending.progress,
+    );
+    this.projection.setWriterStamps(pending.stamps);
+    this.projection.setNote(
+      "archives",
+      all
+        .filter((snapshot) => snapshot !== winner)
+        .map((snapshot) => snapshot.id)
+        .sort()
+        .join(","),
+    );
     // A rebuild renumbers the index rows.
     this.markSeen();
 
@@ -467,16 +673,169 @@ export class Engine {
     return [...changed, ...before.keys()];
   }
 
+  /** Every raw entry the snapshot does not cover, with how far each segment was read. */
+  private async readPending(winner: Snapshot | null): Promise<{
+    entries: Entry[];
+    progress: SegmentProgress[];
+    stamps: Map<string, string>;
+  }> {
+    const entries: Entry[] = [];
+    const progress: SegmentProgress[] = [];
+    const stamps = new Map<string, string>();
+
+    for (const writer of await this.store.listWriters()) {
+      stamps.set(writer, await this.store.stamp(writer));
+      const covered = winner?.hwm[writer] ?? 0;
+      const refs = await this.store.listSegments(writer);
+      for (const [index, ref] of refs.entries()) {
+        const next = refs[index + 1];
+        const closed = !ref.open;
+        if (closed && next !== undefined && next.seqStart - 1 <= covered) {
+          // Wholly covered by the snapshot. Remember it as read, unread.
+          progress.push({ writer, seqStart: ref.seqStart, nextOffset: 0, closed: true });
+          continue;
+        }
+        const read = await this.store.read(ref);
+        entries.push(...read.entries.filter((entry) => entry.seq > covered));
+        progress.push({ writer, seqStart: ref.seqStart, nextOffset: read.nextOffset, closed });
+      }
+    }
+
+    return { entries, progress, stamps };
+  }
+
+  /**
+   * Give this machine's own stragglers clocks above the adopted snapshot.
+   *
+   * An entry the snapshot does not cover, but that orders at or below its
+   * clock, is applied after the snapshot here while a fold of the whole log
+   * would place it among entries the snapshot has frozen. A rebase record
+   * moves it above the snapshot so both agree. Only the machine that wrote an
+   * entry rebases it, which keeps it to one record per straggler per snapshot.
+   */
+  private async rebaseStragglers(): Promise<number> {
+    let rebased = 0;
+    for (let round = 0; round < MAX_REBASE_ROUNDS; round += 1) {
+      const info = this.projection.snapshotInfo();
+      if (info === null) {
+        return rebased;
+      }
+      const rows = this.projection.all<{ id: string }>(
+        "SELECT id FROM entries WHERE frozen = 0 AND clock <= ? AND host = ? " +
+          "ORDER BY clock, writer, seq",
+        info.clock,
+        this.host,
+      );
+      const stragglers: OrderedEntry[] = [];
+      for (const row of rows) {
+        const found = getEntry(this.projection, row.id);
+        if (found !== null) {
+          stragglers.push({ entry: found.entry, clock: found.orderedClock });
+        }
+      }
+      if (stragglers.length === 0) {
+        return rebased;
+      }
+
+      const plan = planRebase({ id: info.id, clock: info.clock }, stragglers);
+      await this.systemLog.append({
+        clock: nextClock([plan.maxClock], this.projection.frontier()),
+        parents: [],
+        ts: this.now().toISOString(),
+        kind: REBASE_KIND,
+        target: REBASE_TARGET,
+        base: null,
+        tier: "durable",
+        private: false,
+        idemKey: plan.idemKey,
+        cause: {},
+        body: plan.body,
+      });
+      // The record moves entries that are already folded, so fold again. If
+      // the record was already in the log (written, then the process died
+      // before folding it), this is what finally applies it.
+      await this.refold();
+      rebased += stragglers.length;
+    }
+
+    return rebased;
+  }
+
+  /** Delete closed segments the snapshot covers entirely and that have aged out. */
+  private async prune(snapshot: Snapshot, nowMs: number, retentionMs: number): Promise<number> {
+    let pruned = 0;
+    for (const writer of await this.store.listWriters()) {
+      const refs: SegmentRef[] = await this.store.listSegments(writer);
+      // The newest segment stays, open or closed: the writer's next seq is
+      // recovered from it.
+      for (const ref of refs.slice(0, -1)) {
+        if (ref.open) {
+          continue;
+        }
+        if (ref.seqStart > (snapshot.hwm[writer] ?? 0)) {
+          break;
+        }
+        const { entries } = await this.store.read(ref);
+        if (
+          entries.length > 0 &&
+          entries.every((entry) => isPrunable(entry, snapshot, nowMs, retentionMs))
+        ) {
+          await this.store.remove(ref);
+          pruned += 1;
+        }
+      }
+    }
+
+    return pruned;
+  }
+
+  /** Every snapshot in the store, and the one to fold from. */
+  private async loadSnapshots(): Promise<{ all: Snapshot[]; winner: Snapshot | null }> {
+    const refs = await this.store.listSnapshots();
+    const present = new Set(refs.map((ref) => ref.id));
+    for (const id of [...this.snapshotCache.keys()]) {
+      if (!present.has(id)) {
+        this.snapshotCache.delete(id);
+      }
+    }
+    const all: Snapshot[] = [];
+    for (const ref of refs) {
+      const snapshot = await this.snapshot(ref);
+      if (snapshot !== null) {
+        all.push(snapshot);
+      }
+    }
+    const winnerRef = chooseSnapshotRef(refs, this.rules.version);
+
+    return {
+      all,
+      winner: winnerRef === null ? null : (this.snapshotCache.get(winnerRef.id) ?? null),
+    };
+  }
+
+  /** Read one snapshot, once per process. Null if it vanished or cannot be read. */
+  private async snapshot(ref: SnapshotRef): Promise<Snapshot | null> {
+    const cached = this.snapshotCache.get(ref.id);
+    if (cached !== undefined) {
+      return cached;
+    }
+    try {
+      const snapshot = await this.store.readSnapshot(ref);
+      this.snapshotCache.set(ref.id, snapshot);
+
+      return snapshot;
+    } catch {
+      // Being synced, or deleted by another machine's compaction. The next
+      // catch-up looks again.
+      return null;
+    }
+  }
+
   /** Everything folded so far has been announced, or needs no announcing. */
   private markSeen(): void {
     this.seenRow =
       this.projection.get<{ row: number | null }>("SELECT MAX(rowid) AS row FROM entries")?.row ?? 0;
     this.announced.clear();
-  }
-
-  /** The snapshot to fold from. Snapshots are wired in with compaction. */
-  private async adoptedSnapshot(): Promise<Snapshot | null> {
-    return null;
   }
 
   private result(entry: Entry, duplicate: boolean): EmitResult {

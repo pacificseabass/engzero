@@ -235,7 +235,7 @@ describe("Engine across processes", () => {
     // The other machine could not see this one's open segment, so the two
     // writes are concurrent: same clock, ordered by writer. The remote entry
     // lands below what was already folded here, which takes a refold.
-    expect(result).toEqual({ entries: 1, refolded: true, damaged: 0 });
+    expect(result).toEqual({ entries: 1, refolded: true, damaged: 0, rebased: 0 });
     expect(
       (await engine.query({ target: EVENTS, limit: 10 })).entries.map((item) => [
         item.entry.writer,
@@ -245,7 +245,7 @@ describe("Engine across processes", () => {
       ["test:r1@beta", 1],
       ["test:s1@alpha", 1],
     ]);
-    expect(await engine.sync()).toEqual({ entries: 0, refolded: false, damaged: 0 });
+    expect(await engine.sync()).toEqual({ entries: 0, refolded: false, damaged: 0, rebased: 0 });
   });
 
   it("rebuilds an identical index after the index file is deleted", async () => {

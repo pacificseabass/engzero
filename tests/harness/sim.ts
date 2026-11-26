@@ -23,6 +23,7 @@ import {
   chooseSnapshot,
   dominates,
   isSubsumed,
+  snapshotRef,
   subsumedIds,
 } from "../../src/engine/snapshot.js";
 import { takeSnapshot } from "../../src/engine/takeSnapshot.js";
@@ -274,7 +275,7 @@ class Peer {
     if (snapshot === undefined) {
       return;
     }
-    await this.store.removeSnapshot({ id, clock: snapshot.clock });
+    await this.store.removeSnapshot(snapshotRef(snapshot));
     this.snapshots.delete(id);
     this.cached = null;
   }

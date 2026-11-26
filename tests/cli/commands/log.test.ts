@@ -5,6 +5,11 @@ import { describe, expect, it } from "vitest";
 import { formatChangeSet } from "../../../src/cli/commands/changeSet.js";
 import { formatImportResult } from "../../../src/cli/commands/import.js";
 import { formatEntryPage, toEmitInput, toEntryQuery } from "../../../src/cli/commands/log.js";
+import {
+  formatCompactResult,
+  formatSyncResult,
+  formatSyncStatus,
+} from "../../../src/cli/commands/sync.js";
 import { cliWriteOptions, pickString, readJsonStdin } from "../../../src/cli/runtime.js";
 import type { ChangeSet } from "../../../src/consumers/ledger/ledgerTypes.js";
 import { formatDoctorReport, looksShellDamaged } from "../../../src/runtime/doctor.js";
@@ -189,6 +194,52 @@ describe("doctor and import reports", () => {
         "  flagged orphan-root for review: cs_b",
         "  note not written for cs_b: Vault not found: agent",
         "  MISMATCH cs_a: plan",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("compaction and sync reports", () => {
+  it("formats a compaction result", () => {
+    expect(
+      formatCompactResult({
+        snapshot: { id: "abc", clock: 42, covered: 120, retained: 100 },
+        prunedSegments: 7,
+        removedSnapshots: 1,
+      }),
+    ).toBe(
+      [
+        "Snapshot abc at clock 42: 120 entries covered, 100 kept as history",
+        "Segments deleted: 7",
+        "Older snapshots removed: 1",
+      ].join("\n"),
+    );
+  });
+
+  it("formats a sync result and status", () => {
+    expect(formatSyncResult({ entries: 1, refolded: false, damaged: 0, rebased: 0 })).toBe(
+      "Synced: 1 new entry",
+    );
+    expect(formatSyncResult({ entries: 12, refolded: true, damaged: 2, rebased: 3 })).toBe(
+      "Synced: 12 new entries, index refolded, 3 rebased above the snapshot, 2 unreadable line(s) skipped",
+    );
+    expect(
+      formatSyncStatus({
+        writers: [
+          { writer: "claude:s1@alpha", seen: 40, applied: 40 },
+          { writer: "claude:s2@beta", seen: 9, applied: 4 },
+        ],
+        snapshot: null,
+        otherSnapshots: 1,
+        conflictsOpen: 2,
+      }),
+    ).toBe(
+      [
+        "Snapshot: none",
+        "Writers: 2 (1 behind)",
+        "Open conflicts: 2",
+        "Other snapshots not yet covered: 1",
+        "  claude:s2@beta: applied 4 of 9",
       ].join("\n"),
     );
   });

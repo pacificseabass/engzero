@@ -83,6 +83,30 @@ engzero log query --pr 8912 --last 20        # one pull request, across change s
 engzero index rebuild                        # throw the index away and refold
 ```
 
+### Compaction
+
+The log compacts itself. About once a week, as a command exits, it takes a
+snapshot of everything folded so far and deletes raw segments the snapshot
+covers once they are 30 days old. Change-set history is kept in the snapshot,
+so nothing readable is lost, and the index still rebuilds from what remains.
+
+```sh
+engzero compact                       # take a snapshot now
+engzero compact --keep-segments       # snapshot, delete nothing
+engzero sync status                   # which snapshot, and whether any writer is behind
+```
+
+To change the schedule, or compact only when asked:
+
+```yaml
+state:
+  type: "log"
+  compaction:
+    auto: true
+    cadence_days: 7
+    retention_days: 30
+```
+
 ### Leases
 
 Ownership of a branch, a change set or anything else with a name is recorded

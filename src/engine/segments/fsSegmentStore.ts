@@ -15,9 +15,10 @@ import { dirname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import { LogError, WriterCollisionError, formatError, isNodeError } from "../../util/errors.js";
+import type { BloomFilter } from "../bloom.js";
 import { type Entry, type WriterId, hostOf, parseEntry } from "../entry.js";
 import type { FoldDump } from "../fold/rules.js";
-import type { RetainedEntry, Snapshot } from "../snapshot.js";
+import { type RetainedEntry, type Snapshot, snapshotRef } from "../snapshot.js";
 import { writerDirName, writerFromDirName } from "../writer.js";
 import type {
   AppendResult,
@@ -50,7 +51,7 @@ export type FsSegmentStoreOptions = {
 
 const SNAPSHOT_DIR = "__snapshot__";
 const SEGMENT_NAME = /^(\d+)\.ndjson(\.open)?$/;
-const SNAPSHOT_NAME = /^(\d+)-([0-9a-f]+)\.snap$/;
+const SNAPSHOT_NAME = /^(\d+)-(\d+)-([0-9a-f]+)-([0-9a-f]+)\.snap$/;
 const SEQ_DIGITS = 8;
 const CLOCK_DIGITS = 12;
 const DIR_MODE = 0o700;
@@ -215,7 +216,12 @@ export class FsSegmentStore implements WritableSegmentStore {
     for (const name of await readdirOrEmpty(join(this.root, SNAPSHOT_DIR))) {
       const match = SNAPSHOT_NAME.exec(name);
       if (match !== null) {
-        refs.push({ clock: Number(match[1]), id: match[2] as string });
+        refs.push({
+          weight: Number(match[1]),
+          clock: Number(match[2]),
+          id: match[3] as string,
+          rules: match[4] as string,
+        });
       }
     }
 
@@ -236,7 +242,7 @@ export class FsSegmentStore implements WritableSegmentStore {
   }
 
   async writeSnapshot(snapshot: Snapshot): Promise<SnapshotRef> {
-    const ref = { id: snapshot.id, clock: snapshot.clock };
+    const ref = snapshotRef(snapshot);
     const dir = join(this.root, SNAPSHOT_DIR);
     const path = join(dir, snapshotName(ref));
     await mkdir(dir, { recursive: true, mode: DIR_MODE });
@@ -664,8 +670,11 @@ function segmentName(seqStart: number, isOpen: boolean): string {
   return `${String(seqStart).padStart(SEQ_DIGITS, "0")}.ndjson${isOpen ? ".open" : ""}`;
 }
 
+/** Weight, clock, id and rules tag, so a snapshot can be ranked from its name. */
 function snapshotName(ref: SnapshotRef): string {
-  return `${String(ref.clock).padStart(CLOCK_DIGITS, "0")}-${ref.id}.snap`;
+  const padded = (value: number) => String(value).padStart(CLOCK_DIGITS, "0");
+
+  return `${padded(ref.weight)}-${padded(ref.clock)}-${ref.id}-${ref.rules}.snap`;
 }
 
 function toLine(entry: Entry): string {
@@ -698,9 +707,10 @@ function parseSegment(buffer: Buffer, fromOffset: number): SegmentRead {
   return { entries, nextOffset: end, damaged };
 }
 
-type SnapshotHeader = Omit<Snapshot, "state" | "entries">;
+type SnapshotHeader = Omit<Snapshot, "state" | "entries" | "bloom">;
 
 type SnapshotRow =
+  | { t: "bloom"; v: BloomFilter }
   | { t: "head"; v: FoldDump["heads"][number] }
   | { t: "doc"; v: FoldDump["docs"][number] }
   | { t: "conflict"; v: FoldDump["conflicts"][number] }
@@ -709,8 +719,9 @@ type SnapshotRow =
 
 /** Header line, then one row per piece of state, then the retained entries. */
 function encodeSnapshot(snapshot: Snapshot): string {
-  const { state, entries, ...header } = snapshot;
+  const { state, entries, bloom, ...header } = snapshot;
   const rows: SnapshotRow[] = [
+    ...(bloom ?? []).map((v): SnapshotRow => ({ t: "bloom", v })),
     ...state.heads.map((v): SnapshotRow => ({ t: "head", v })),
     ...state.docs.map((v): SnapshotRow => ({ t: "doc", v })),
     ...state.conflicts.map((v): SnapshotRow => ({ t: "conflict", v })),
@@ -730,9 +741,13 @@ function decodeSnapshot(text: string): Snapshot {
 
   const state: FoldDump = { heads: [], docs: [], conflicts: [], flags: [] };
   const entries: RetainedEntry[] = [];
+  const bloom: BloomFilter[] = [];
   for (const line of lines.slice(1)) {
     const row = JSON.parse(line) as SnapshotRow;
     switch (row.t) {
+      case "bloom":
+        bloom.push(row.v);
+        break;
       case "head":
         state.heads.push(row.v);
         break;
@@ -751,7 +766,7 @@ function decodeSnapshot(text: string): Snapshot {
     }
   }
 
-  return { ...header, state, entries };
+  return { ...header, state, entries, bloom };
 }
 
 async function writeAtomic(path: string, contents: Buffer): Promise<void> {

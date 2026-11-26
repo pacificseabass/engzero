@@ -1,5 +1,5 @@
 import type { Entry, WriterId } from "../entry.js";
-import type { Snapshot } from "../snapshot.js";
+import type { Snapshot, SnapshotRef } from "../snapshot.js";
 
 /** One run of a writer's entries, starting at `seqStart`. */
 export type SegmentRef = {
@@ -9,10 +9,7 @@ export type SegmentRef = {
   open: boolean;
 };
 
-export type SnapshotRef = {
-  id: string;
-  clock: number;
-};
+export type { SnapshotRef } from "../snapshot.js";
 
 export type SegmentRead = {
   entries: Entry[];

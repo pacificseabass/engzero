@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { ChangeSetService as JsonChangeSetService } from "../changeSets/changeSetService.js";
 import { LegacyChangeSetOperations } from "../changeSets/legacyChangeSetOperations.js";
-import type { AgentRuntimeConfig } from "../config/configSchema.js";
+import type { AgentRuntimeConfig, CompactionConfig } from "../config/configSchema.js";
 import { loadConfig, type LoadConfigOptions } from "../config/loadConfig.js";
 import { ChangeSetService } from "../consumers/ledger/changeSetService.js";
 import { LedgerNotes } from "../consumers/ledger/ledgerNotes.js";
@@ -42,6 +42,33 @@ export type Runtime = {
    */
   close(): Promise<void>;
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_CADENCE_DAYS = 7;
+export const DEFAULT_RETENTION_DAYS = 30;
+
+/** The retention window a config asks for, in milliseconds. */
+export function retentionMs(compaction: CompactionConfig | undefined): number {
+  return (compaction?.retentionDays ?? DEFAULT_RETENTION_DAYS) * DAY_MS;
+}
+
+/**
+ * Compact if the config allows it and a snapshot is due. Runs as a process
+ * exits, and never fails the command that happened to be exiting.
+ */
+async function compactIfDue(engine: Engine, compaction: CompactionConfig | undefined): Promise<void> {
+  if (compaction?.auto === false) {
+    return;
+  }
+  try {
+    const cadenceMs = (compaction?.cadenceDays ?? DEFAULT_CADENCE_DAYS) * DAY_MS;
+    if (await engine.compactionDue(cadenceMs)) {
+      await engine.compact({ retentionMs: retentionMs(compaction) });
+    }
+  } catch {
+    // Compaction is housekeeping. The next process will try again.
+  }
+}
 
 export type CreateRuntimeOptions = {
   /** Who is writing. Defaults to what the environment says. */
@@ -105,6 +132,9 @@ export function createRuntime(
       leases,
       close: async () => {
         leases.stop();
+        if (engine.wasUsed()) {
+          await compactIfDue(engine, config.state.compaction);
+        }
         await engine.close();
       },
     };

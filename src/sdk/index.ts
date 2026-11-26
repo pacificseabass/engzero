@@ -8,17 +8,19 @@ import { revertLedgerEntry } from "../consumers/ledger/revert.js";
 import type { LeaseState } from "../consumers/lease/leaseRules.js";
 import type { LeaseOutcome, LeaseService, LiveLease } from "../consumers/lease/leaseService.js";
 import type {
+  CompactResult,
   EmitInput,
   EmitResult,
   Engine,
   EngineChange,
   SyncResult,
+  SyncStatus,
 } from "../engine/engine.js";
 import { type Entry, prefixOf } from "../engine/entry.js";
 import type { Head } from "../engine/fold/rules.js";
 import { scopeOf } from "../engine/projection/projection.js";
 import type { EntryPage, EntryQuery, ProjectedEntry } from "../engine/projection/queries.js";
-import { type Runtime, createRuntime } from "../runtime/createRuntime.js";
+import { type Runtime, createRuntime, retentionMs } from "../runtime/createRuntime.js";
 import { ConfigError, RuntimeError } from "../util/errors.js";
 
 export type OpenOptions = {
@@ -89,6 +91,13 @@ export type Engzero = {
   revert(entryId: string, options?: Pick<EmitInput, "idemKey" | "cause">): Promise<EmitResult>;
   /** Fold in segments from other processes and machines. */
   sync(): Promise<SyncResult>;
+  /**
+   * Take a snapshot and delete the raw segments it covers once they are older
+   * than the retention window. Durable history stays readable.
+   */
+  compact(options?: { retentionDays?: number; keepSegments?: boolean }): Promise<CompactResult>;
+  /** How far this machine's index is behind the log directory. */
+  status(): Promise<SyncStatus>;
   /** Throw the SQLite index away and fold the whole log again. Returns the counters. */
   rebuildIndex(): Promise<Record<string, number>>;
   changeSets: ChangeSetOperations;
@@ -230,6 +239,15 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
       });
     },
     sync: () => engine().sync(),
+    compact: (compactOptions = {}) =>
+      engine().compact({
+        retentionMs:
+          compactOptions.retentionDays === undefined
+            ? retentionMs(runtime.config.state.compaction)
+            : compactOptions.retentionDays * 24 * 60 * 60 * 1000,
+        keepSegments: compactOptions.keepSegments,
+      }),
+    status: () => engine().status(),
     rebuildIndex: async () => {
       await engine().rebuild();
 
@@ -267,7 +285,13 @@ export type {
 } from "../consumers/ledger/operations.js";
 export type { LeaseState } from "../consumers/lease/leaseRules.js";
 export type { LeaseOutcome, LiveLease } from "../consumers/lease/leaseService.js";
-export type { EmitInput, EmitResult, SyncResult } from "../engine/engine.js";
+export type {
+  CompactResult,
+  EmitInput,
+  EmitResult,
+  SyncResult,
+  SyncStatus,
+} from "../engine/engine.js";
 export type { Cause, Entry, EntryBody, Tier, WriterId } from "../engine/entry.js";
 export type { Conflict, Flag, Head } from "../engine/fold/rules.js";
 export type { EntryPage, EntryQuery, ProjectedEntry } from "../engine/projection/queries.js";

@@ -11,6 +11,22 @@ import type { VaultConfig } from "../vaults/vaultTypes.js";
 export type StateConfig = {
   type: "json" | "log";
   path: string;
+  /** Event log only. Present when the config sets any of it. */
+  compaction?: CompactionConfig;
+};
+
+/**
+ * How the event log compacts itself. A snapshot is taken when one is due as
+ * a process exits, and raw segments it covers are deleted once they are older
+ * than the retention window.
+ */
+export type CompactionConfig = {
+  /** Set false to compact only when `engzero compact` is run. Default true. */
+  auto?: boolean;
+  /** Days between automatic snapshots. Default 7. */
+  cadenceDays?: number;
+  /** Days a covered entry's raw log line is kept. Default 30. */
+  retentionDays?: number;
 };
 
 export type AgentConfig = {
@@ -37,6 +53,7 @@ export type RawAgentRuntimeConfig = {
   state?: {
     type?: unknown;
     path?: unknown;
+    compaction?: unknown;
   };
   vaults?: unknown;
   projects?: {

@@ -592,3 +592,47 @@ describe("leases from the CLI", () => {
     });
   }, 120_000);
 });
+
+describe("compaction and sync from the CLI", () => {
+  it("snapshots, reports status, and keeps serving the same change set", async () => {
+    const { rootPath, statePath, run, json } = await createCliFixture();
+    await json("project", "init", "demo");
+    const created = await json<ChangeSet>("change-set", "create", "--project", "demo", "--goal", "Compact");
+    await json("change-set", "event", created.id, "--message", "before the snapshot");
+    const before = await json<ChangeSet>("change-set", "show", created.id, "--all");
+
+    expect((await run(["sync", "status"])).stdout).toMatch(
+      /^Snapshot: none\nWriters: 1 \(0 behind\)\nOpen conflicts: 0\n$/,
+    );
+
+    const compacted = await run(["compact"]);
+    expect(compacted.code).toBe(0);
+    expect(compacted.stdout).toMatch(
+      /^Snapshot [0-9a-f]{20} at clock \d+: 3 entries covered, 3 kept as history\nSegments deleted: 0\n$/,
+    );
+    expect((await run(["compact"])).stdout).toBe("Nothing new to snapshot.\nSegments deleted: 0\n");
+    expect(await readdir(join(statePath, "log", "__snapshot__"))).toHaveLength(1);
+
+    // With no retention, everything but each writer's newest segment goes.
+    const pruned = JSON.parse((await run(["compact", "--retention-days", "0", "--json"])).stdout) as {
+      prunedSegments: number;
+    };
+    expect(pruned.prunedSegments).toBeGreaterThan(0);
+
+    expect(await json<ChangeSet>("change-set", "show", created.id, "--all")).toEqual(before);
+    for (const suffix of ["", "-wal", "-shm"]) {
+      await rm(join(statePath, `index.sqlite${suffix}`), { force: true });
+    }
+    expect(await json<ChangeSet>("change-set", "show", created.id, "--all")).toEqual(before);
+
+    expect((await run(["sync", "status"])).stdout).toMatch(
+      /^Snapshot: [0-9a-f]{20} at clock \d+, taken \S+\nWriters: \d+ \(0 behind\)\nOpen conflicts: 0\n$/,
+    );
+    expect((await run(["sync"])).stdout).toBe("Synced: 0 new entries\n");
+    expect(await run(["compact", "--retention-days", "soon"])).toMatchObject({
+      code: 1,
+      stderr: "RuntimeError: Invalid --retention-days: soon. Expected a number of days.\n",
+    });
+    expect(rootPath).toBeTruthy();
+  }, 120_000);
+});

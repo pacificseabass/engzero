@@ -221,4 +221,42 @@ describe("runtime construction on the event log", () => {
     await runtime.close();
     expect(await readdir(join(logDir, writerDir as string))).toEqual(["00000001.ndjson"]);
   });
+
+  it("compacts on exit when a snapshot is due, and not otherwise", async () => {
+    const { rootPath, config } = await createLogFixture();
+    const snapshots = async () =>
+      readdir(join(rootPath, "state", "log", "__snapshot__")).catch(() => [] as string[]);
+    const session = async (compaction?: AgentRuntimeConfig["state"]["compaction"]) => {
+      const runtime = createRuntime({ ...config, state: { ...config.state, compaction } });
+      runtimes.push(runtime);
+
+      return runtime;
+    };
+
+    // A log that began moments ago is not due on the default weekly cadence.
+    const first = await session();
+    await first.projects.init({ projectId: "demo" });
+    await first.close();
+    expect(await snapshots()).toEqual([]);
+
+    // Turned off: never, however short the cadence.
+    const off = await session({ auto: false, cadenceDays: 1e-9 });
+    await off.projects.list();
+    await off.close();
+    expect(await snapshots()).toEqual([]);
+
+    // Due: the exiting process takes the snapshot.
+    const due = await session({ cadenceDays: 1e-9 });
+    await due.projects.list();
+    await due.close();
+    expect(await snapshots()).toHaveLength(1);
+
+    // A runtime that was never used does not open the log just to compact it.
+    const unused = await session({ cadenceDays: 1e-9 });
+    await unused.close();
+    expect(await snapshots()).toHaveLength(1);
+
+    const after = await session();
+    await expect(after.projects.list()).resolves.toMatchObject([{ projectId: "demo" }]);
+  });
 });

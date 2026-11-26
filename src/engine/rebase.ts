@@ -43,7 +43,7 @@ export type RebasePlan = {
  * order. Descendants are bumped at fold time, so they need no entry here.
  */
 export function planRebase(
-  winner: Snapshot,
+  winner: Pick<Snapshot, "id" | "clock">,
   stragglers: readonly OrderedEntry[],
 ): RebasePlan {
   const mapping: Record<string, number> = {};

@@ -165,6 +165,47 @@ describe("loadConfig", () => {
     });
   });
 
+  it("reads compaction settings for the event log, and leaves them out when unset", async () => {
+    const homeDir = await createTempDir();
+    const configPath = join(homeDir, "config.yaml");
+
+    await writeFile(configPath, "state:\n  type: log\nvaults: []\n", "utf8");
+    expect((await loadConfig({ path: configPath, homeDir })).state).not.toHaveProperty("compaction");
+
+    await writeFile(
+      configPath,
+      [
+        "state:",
+        "  type: log",
+        "  compaction:",
+        "    auto: false",
+        "    cadence_days: 3",
+        "    retention_days: 14",
+        "vaults: []",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    expect((await loadConfig({ path: configPath, homeDir })).state.compaction).toEqual({
+      auto: false,
+      cadenceDays: 3,
+      retentionDays: 14,
+    });
+  });
+
+  it.each([
+    ["compaction: nope", "state.compaction must be an object."],
+    ["compaction:\n    auto: sometimes", "state.compaction.auto must be true or false."],
+    ["compaction:\n    cadence_days: 0", "state.compaction.cadence_days must be a number of days above zero."],
+    ["compaction:\n    retention_days: soon", "state.compaction.retention_days must be a number of days above zero."],
+  ])("rejects bad compaction settings (%s)", async (yaml, message) => {
+    const homeDir = await createTempDir();
+    const configPath = join(homeDir, "config.yaml");
+    await writeFile(configPath, `state:\n  type: log\n  ${yaml}\nvaults: []\n`, "utf8");
+
+    await expect(loadConfig({ path: configPath, homeDir })).rejects.toThrow(message);
+  });
+
   it("rejects a state.json path for the event log and points at the importer", async () => {
     const homeDir = await createTempDir();
     const configPath = join(homeDir, "config.yaml");

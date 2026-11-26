@@ -26,8 +26,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The oracle-equivalence suite under tests/harness runs as part of this
-      # step. It gates every change to fold, snapshot, prune, and rebase.
+      # A short oracle-equivalence run under tests/harness is part of this step.
       - run: pnpm test
+
+      # The same property at the PRD's full ranges and 120 seeds. It gates
+      # every change to fold, snapshot, prune, rebase and the lease rules.
+      - run: pnpm test:property
 
       - run: pnpm build

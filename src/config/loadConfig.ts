@@ -13,6 +13,7 @@ import {
 } from "./defaultConfig.js";
 import type {
   AgentRuntimeConfig,
+  CompactionConfig,
   RawAgentRuntimeConfig,
 } from "./configSchema.js";
 
@@ -114,7 +115,9 @@ function normalizeState(
       );
     }
 
-    return { type: "log", path };
+    const compaction = normalizeCompaction(raw.state?.compaction);
+
+    return { type: "log", path, ...(compaction === undefined ? {} : { compaction }) };
   }
 
   if (stateType !== "json") {
@@ -124,6 +127,42 @@ function normalizeState(
   return {
     type: "json",
     path: resolvePath(configuredPath ?? getDefaultStatePath(homeDir), homeDir),
+  };
+}
+
+function normalizeCompaction(value: unknown): CompactionConfig | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!isRecord(value)) {
+    throw new ConfigError("state.compaction must be an object.");
+  }
+
+  const days = (keys: string[], field: string): number | undefined => {
+    const found = keys.map((key) => value[key]).find((item) => item !== undefined);
+    if (found === undefined) {
+      return undefined;
+    }
+    if (typeof found !== "number" || !Number.isFinite(found) || found <= 0) {
+      throw new ConfigError(`${field} must be a number of days above zero.`);
+    }
+
+    return found;
+  };
+  const auto = value.auto;
+  if (auto !== undefined && typeof auto !== "boolean") {
+    throw new ConfigError("state.compaction.auto must be true or false.");
+  }
+  const cadenceDays = days(["cadence_days", "cadenceDays"], "state.compaction.cadence_days");
+  const retentionDays = days(
+    ["retention_days", "retentionDays"],
+    "state.compaction.retention_days",
+  );
+
+  return {
+    ...(auto === undefined ? {} : { auto }),
+    ...(cadenceDays === undefined ? {} : { cadenceDays }),
+    ...(retentionDays === undefined ? {} : { retentionDays }),
   };
 }
 

@@ -1,6 +1,6 @@
 import { compareOrder } from "../clock.js";
 import type { Entry } from "../entry.js";
-import { type Snapshot, isSubsumed, subsumedIds } from "../snapshot.js";
+import { type Snapshot, coveredBy, isSubsumed } from "../snapshot.js";
 import {
   type FoldStore,
   MemoryFoldStore,
@@ -201,9 +201,7 @@ export function fold(
   const ordered = orderEntries(pending);
   const store =
     snapshot === null ? new MemoryFoldStore() : MemoryFoldStore.from(snapshot.state);
-  const covered = snapshot === null ? new Set<string>() : subsumedIds(snapshot);
-
-  applyOrdered(store, rules, ordered, (id) => covered.has(id));
+  applyOrdered(store, rules, ordered, coveredBy(snapshot));
 
   return {
     store,

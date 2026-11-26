@@ -28,6 +28,7 @@
     "build": "node scripts/build.mjs",
     "prepack": "npm run build",
     "test": "vitest run",
+    "test:property": "ENGZERO_PROPERTY=1 vitest run tests/property",
     "dev": "tsx src/cli/index.ts",
     "site:dev": "python3 -m http.server 4173 --directory site"
   },

@@ -1,3 +1,5 @@
+import { type BloomFilter, bloomMatcher } from "./bloom.js";
+import { sha256Hex } from "./canonical.js";
 import type { Entry, WriterId } from "./entry.js";
 import type { FoldDump } from "./fold/rules.js";
 
@@ -31,6 +33,12 @@ export type Snapshot = {
    * did not adopt.
    */
   entries: RetainedEntry[];
+  /**
+   * Ids of every entry covered so far, durable or not. Entries that are not
+   * durable are dropped from `entries`, and this is what still knows they
+   * were folded in. Carried forward from snapshot to snapshot.
+   */
+  bloom?: BloomFilter[];
 };
 
 export function isSubsumed(snapshot: Snapshot, entry: Pick<Entry, "writer" | "seq">): boolean {
@@ -38,6 +46,7 @@ export function isSubsumed(snapshot: Snapshot, entry: Pick<Entry, "writer" | "se
 }
 
 const subsumedIdCache = new WeakMap<Snapshot, Set<string>>();
+const coverCache = new WeakMap<Snapshot, (id: string) => boolean>();
 
 /** Ids of the entries a snapshot retains. */
 export function subsumedIds(snapshot: Snapshot): Set<string> {
@@ -48,6 +57,51 @@ export function subsumedIds(snapshot: Snapshot): Set<string> {
   }
 
   return ids;
+}
+
+/**
+ * Whether a snapshot has folded in the entry with this id. Exact for entries
+ * it retains; for the ones it dropped, as good as its Bloom filter.
+ */
+export function coveredBy(snapshot: Snapshot | null): (id: string) => boolean {
+  if (snapshot === null) {
+    return () => false;
+  }
+  let covers = coverCache.get(snapshot);
+  if (covers === undefined) {
+    const retained = subsumedIds(snapshot);
+    const dropped = bloomMatcher(snapshot.bloom ?? []);
+    covers = (id) => retained.has(id) || dropped(id);
+    coverCache.set(snapshot, covers);
+  }
+
+  return covers;
+}
+
+/**
+ * What identifies a stored snapshot and ranks it against others, without
+ * opening it. Stores keep this in the file name.
+ */
+export type SnapshotRef = {
+  id: string;
+  clock: number;
+  /** How many entries it covers. */
+  weight: number;
+  /** Short hash of the rules version its state was folded under. */
+  rules: string;
+};
+
+export function rulesTag(rulesVersion: string): string {
+  return sha256Hex(rulesVersion).slice(0, 8);
+}
+
+export function snapshotRef(snapshot: Snapshot): SnapshotRef {
+  return {
+    id: snapshot.id,
+    clock: snapshot.clock,
+    weight: snapshotWeight(snapshot),
+    rules: rulesTag(snapshot.rulesVersion),
+  };
 }
 
 /** How many entries a snapshot covers. Seqs are contiguous, so the sum counts them. */
@@ -66,15 +120,37 @@ export function snapshotWeight(snapshot: Snapshot): number {
  * covers everything another does always ranks above it.
  */
 export function compareSnapshots(a: Snapshot, b: Snapshot): number {
-  const weight = snapshotWeight(a) - snapshotWeight(b);
-  if (weight !== 0) {
-    return weight;
+  return compareSnapshotRefs(snapshotRef(a), snapshotRef(b));
+}
+
+export function compareSnapshotRefs(a: SnapshotRef, b: SnapshotRef): number {
+  if (a.weight !== b.weight) {
+    return a.weight - b.weight;
   }
   if (a.clock !== b.clock) {
     return a.clock - b.clock;
   }
 
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** The stored snapshot to fold from, chosen from refs alone. */
+export function chooseSnapshotRef(
+  candidates: Iterable<SnapshotRef>,
+  rulesVersion: string,
+): SnapshotRef | null {
+  const rules = rulesTag(rulesVersion);
+  let winner: SnapshotRef | null = null;
+  for (const candidate of candidates) {
+    if (candidate.rules !== rules) {
+      continue;
+    }
+    if (winner === null || compareSnapshotRefs(candidate, winner) > 0) {
+      winner = candidate;
+    }
+  }
+
+  return winner;
 }
 
 /** The snapshot to fold from, or null to fold from empty. */

@@ -6,7 +6,7 @@ import type {
   SnapshotRef,
   WritableSegmentStore,
 } from "../../src/engine/segments/segmentStore.js";
-import type { Snapshot } from "../../src/engine/snapshot.js";
+import { type Snapshot, snapshotRef } from "../../src/engine/snapshot.js";
 
 /**
  * Segment store held in memory. Stands in for the filesystem in tests and is
@@ -77,7 +77,7 @@ export class MemorySegmentStore implements WritableSegmentStore {
 
   async listSnapshots(): Promise<SnapshotRef[]> {
     return [...this.snapshots.values()]
-      .map((snapshot) => ({ id: snapshot.id, clock: snapshot.clock }))
+      .map(snapshotRef)
       .sort((a, b) => a.clock - b.clock || (a.id < b.id ? -1 : 1));
   }
 
@@ -95,7 +95,7 @@ export class MemorySegmentStore implements WritableSegmentStore {
       this.snapshots.set(snapshot.id, structuredClone(snapshot));
     }
 
-    return { id: snapshot.id, clock: snapshot.clock };
+    return snapshotRef(snapshot);
   }
 
   async removeSnapshot(ref: SnapshotRef): Promise<void> {

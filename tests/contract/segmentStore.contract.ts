@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { deriveEntryId, type Entry } from "../../src/engine/entry.js";
 import type { WritableSegmentStore } from "../../src/engine/segments/segmentStore.js";
+import { snapshotRef } from "../../src/engine/snapshot.js";
 import { takeSnapshot } from "../../src/engine/takeSnapshot.js";
 import { makeEntry } from "../harness/builders.js";
 import { toyRules } from "../harness/toyRules.js";
@@ -197,13 +198,13 @@ export function describeSegmentStoreContract(
       await store.writeSnapshot(first);
 
       expect(await store.listSnapshots()).toEqual([
-        { id: first.id, clock: first.clock },
-        { id: second.id, clock: second.clock },
+        snapshotRef(first),
+        snapshotRef(second),
       ]);
-      expect(await store.readSnapshot({ id: second.id, clock: second.clock })).toEqual(second);
+      expect(await store.readSnapshot(snapshotRef(second))).toEqual(second);
 
-      await store.removeSnapshot({ id: first.id, clock: first.clock });
-      expect(await store.listSnapshots()).toEqual([{ id: second.id, clock: second.clock }]);
+      await store.removeSnapshot(snapshotRef(first));
+      expect(await store.listSnapshots()).toEqual([snapshotRef(second)]);
       // Snapshots do not show up as writers.
       expect(await store.listWriters()).toEqual([]);
     });

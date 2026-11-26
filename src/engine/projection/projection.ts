@@ -23,7 +23,8 @@ import {
   type SqlValue,
   applyEntry,
 } from "../fold/rules.js";
-import { type Snapshot, subsumedIds } from "../snapshot.js";
+import { type BloomFilter, bloomMatcher } from "../bloom.js";
+import { type Snapshot, coveredBy } from "../snapshot.js";
 import { parseWriterId } from "../writer.js";
 import { ENGINE_SCHEMA, ENGINE_TABLES, SCHEMA_VERSION } from "./schema.js";
 
@@ -80,6 +81,8 @@ export class Projection {
   private readonly runner: SqlRunner;
   private readonly store: FoldStore;
   private readonly known: KnownEntries;
+  /** The adopted snapshot's record of entries it folded in and dropped. */
+  private dropped: { snapshotId: string | null; has: (id: string) => boolean } | null = null;
 
   constructor(options: ProjectionOptions) {
     this.path = options.path;
@@ -175,6 +178,28 @@ export class Projection {
     return this.getMeta("snapshot_id") ?? null;
   }
 
+  /** Clock and time of that snapshot. */
+  snapshotInfo(): { id: string; clock: number; takenAt: string } | null {
+    const id = this.getMeta("snapshot_id");
+
+    return id === undefined
+      ? null
+      : {
+          id,
+          clock: Number(this.getMeta("snapshot_clock") ?? "0"),
+          takenAt: this.getMeta("snapshot_taken_at") ?? "",
+        };
+  }
+
+  /** A value the caller keeps in the index, such as which archives it has read. */
+  note(key: string): string | undefined {
+    return this.getMeta(`note:${key}`);
+  }
+
+  setNote(key: string, value: string): void {
+    this.setMeta(`note:${key}`, value);
+  }
+
   has(id: string): boolean {
     return this.get("SELECT 1 AS found FROM entries WHERE id = ?", id) !== undefined;
   }
@@ -266,10 +291,9 @@ export class Projection {
       this.setMeta("refolds", String(refolds));
       this.recordProgress(progress);
 
-      let covered = new Set<string>();
+      this.dropped = null;
       if (snapshot !== null) {
         this.loadSnapshot(snapshot);
-        covered = subsumedIds(snapshot);
       }
 
       const ordered = orderEntries(pendingEntries(entries, snapshot));
@@ -277,7 +301,7 @@ export class Projection {
         this.insertEntry(item.entry, item.clock, false);
         this.noteRebase(item.entry);
       }
-      applyOrdered(this.store, this.rules, ordered, (id) => covered.has(id));
+      applyOrdered(this.store, this.rules, ordered, coveredBy(snapshot));
 
       const last = ordered[ordered.length - 1];
       this.setMeta(
@@ -458,7 +482,10 @@ export class Projection {
     for (const name of names) {
       this.run(`DELETE FROM ${name}`);
     }
-    this.run("DELETE FROM meta WHERE key IN ('last_key', 'snapshot_id', 'pending_refold_entries')");
+    this.run(
+      "DELETE FROM meta WHERE key IN ('last_key', 'snapshot_id', 'snapshot_clock', " +
+        "'snapshot_taken_at', 'snapshot_bloom', 'pending_refold_entries')",
+    );
   }
 
   private getMeta(key: string): string | undefined {
@@ -526,7 +553,10 @@ export class Projection {
     this.insertEntry(entry, clock, frozen);
     this.noteRebase(entry);
 
-    const missing = entry.parents.filter((parent) => !this.has(parent));
+    const droppedBySnapshot = this.droppedMatcher();
+    const missing = entry.parents.filter(
+      (parent) => !this.has(parent) && !droppedBySnapshot(parent),
+    );
     if (missing.length > 0) {
       this.store.addFlag({
         entryId: entry.id,
@@ -594,8 +624,28 @@ export class Projection {
     );
   }
 
+  /**
+   * Whether the adopted snapshot folded an entry in and then dropped it. Read
+   * from the index, since another process may have adopted a newer snapshot.
+   */
+  private droppedMatcher(): (id: string) => boolean {
+    const snapshotId = this.snapshotId();
+    if (this.dropped === null || this.dropped.snapshotId !== snapshotId) {
+      const stored = this.getMeta("snapshot_bloom");
+      this.dropped = {
+        snapshotId,
+        has: bloomMatcher(stored === undefined ? [] : (JSON.parse(stored) as BloomFilter[])),
+      };
+    }
+
+    return this.dropped.has;
+  }
+
   private loadSnapshot(snapshot: Snapshot): void {
     this.setMeta("snapshot_id", snapshot.id);
+    this.setMeta("snapshot_clock", String(snapshot.clock));
+    this.setMeta("snapshot_taken_at", snapshot.takenAt);
+    this.setMeta("snapshot_bloom", JSON.stringify(snapshot.bloom ?? []));
     for (const [target, entryId, clock] of snapshot.state.heads) {
       this.store.setHead(target, { entryId, clock });
     }
