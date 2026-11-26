@@ -139,6 +139,13 @@ export class FsSegmentStore implements WritableSegmentStore {
     return writers.sort();
   }
 
+  async stamp(writer: WriterId): Promise<string> {
+    // Creating, renaming or deleting a file changes its directory's mtime.
+    const info = await statOrNull(this.writerDir(writer));
+
+    return info === null ? "" : String(info.mtimeMs);
+  }
+
   async listSegments(writer: WriterId, sinceSeq = 0): Promise<SegmentRef[]> {
     const local = hostOf(writer) === this.host;
     const files = (await this.segmentFiles(this.writerDir(writer))).filter(

@@ -18,9 +18,14 @@ export class MemorySegmentStore implements WritableSegmentStore {
   private readonly snapshots = new Map<string, Snapshot>();
   private readonly lastSeq = new Map<WriterId, number>();
   private readonly ids = new Map<WriterId, Map<string, Entry>>();
+  private readonly stamps = new Map<WriterId, number>();
 
   async listWriters(): Promise<WriterId[]> {
     return [...this.segments.keys()].sort();
+  }
+
+  async stamp(writer: WriterId): Promise<string> {
+    return String(this.stamps.get(writer) ?? 0);
   }
 
   async listSegments(writer: WriterId, sinceSeq = 0): Promise<SegmentRef[]> {
@@ -53,6 +58,7 @@ export class MemorySegmentStore implements WritableSegmentStore {
         seqStart,
         entries.map((entry) => structuredClone(entry)),
       );
+      this.touch(writer);
     }
     this.segments.set(writer, byStart);
 
@@ -60,7 +66,13 @@ export class MemorySegmentStore implements WritableSegmentStore {
   }
 
   async remove(ref: SegmentRef): Promise<void> {
-    this.segments.get(ref.writer)?.delete(ref.seqStart);
+    if (this.segments.get(ref.writer)?.delete(ref.seqStart)) {
+      this.touch(ref.writer);
+    }
+  }
+
+  private touch(writer: WriterId): void {
+    this.stamps.set(writer, (this.stamps.get(writer) ?? 0) + 1);
   }
 
   async listSnapshots(): Promise<SnapshotRef[]> {

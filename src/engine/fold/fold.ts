@@ -36,6 +36,25 @@ export function readRebaseBody(entry: Entry): RebaseBody | null {
   return { snapshotId, mapping };
 }
 
+/** An entry outside the pending set that is already folded. */
+export type KnownEntry = {
+  /** The clock it is ordered at. */
+  clock: number;
+  /** The clock it was written with. */
+  written: number;
+};
+
+/**
+ * What is already folded, for ordering new entries against it. A fold from a
+ * snapshot or from empty has nothing to look up and omits this.
+ */
+export type KnownEntries = {
+  byId(id: string): KnownEntry | undefined;
+  byWriterSeq(writer: string, seq: number): KnownEntry | undefined;
+  /** A rebase clock recorded for an entry before the entry itself arrived. */
+  rebased(id: string): number | undefined;
+};
+
 /**
  * Give every pending entry the clock it is ordered at, and sort.
  *
@@ -50,7 +69,10 @@ export function readRebaseBody(entry: Entry): RebaseBody | null {
  * pending records once synced, and an entry a snapshot has covered keeps the
  * clock that snapshot froze, so the result is the same everywhere.
  */
-export function orderEntries(pending: readonly Entry[]): OrderedEntry[] {
+export function orderEntries(
+  pending: readonly Entry[],
+  known?: KnownEntries,
+): OrderedEntry[] {
   const mapped = new Map<string, number>();
   for (const entry of pending) {
     if (!isRebaseEntry(entry)) {
@@ -80,22 +102,40 @@ export function orderEntries(pending: readonly Entry[]): OrderedEntry[] {
   const effective = new Map<string, number>();
 
   for (const entry of byWrittenClock) {
-    let clock = Math.max(entry.clock, mapped.get(entry.id) ?? 0);
+    let clock = Math.max(
+      entry.clock,
+      mapped.get(entry.id) ?? 0,
+      known?.rebased(entry.id) ?? 0,
+    );
 
     for (const parentId of entry.parents) {
       const parent = byId.get(parentId);
-      const parentClock = parent === undefined ? undefined : effective.get(parent.id);
-      // A parent that is not older than its child is malformed; ignore it for
-      // ordering instead of letting it drag the child around.
-      if (parent !== undefined && parentClock !== undefined && parent.clock < entry.clock) {
-        clock = Math.max(clock, parentClock + 1);
+      if (parent !== undefined) {
+        const parentClock = effective.get(parent.id);
+        // A parent that is not older than its child is malformed; ignore it
+        // for ordering instead of letting it drag the child around.
+        if (parentClock !== undefined && parent.clock < entry.clock) {
+          clock = Math.max(clock, parentClock + 1);
+        }
+        continue;
+      }
+      const folded = known?.byId(parentId);
+      if (folded !== undefined && folded.written < entry.clock) {
+        clock = Math.max(clock, folded.clock + 1);
       }
     }
 
     const previous = byWriterSeq.get(writerSeqKey(entry.writer, entry.seq - 1));
-    const previousClock = previous === undefined ? undefined : effective.get(previous.id);
-    if (previousClock !== undefined) {
-      clock = Math.max(clock, previousClock + 1);
+    if (previous !== undefined) {
+      const previousClock = effective.get(previous.id);
+      if (previousClock !== undefined) {
+        clock = Math.max(clock, previousClock + 1);
+      }
+    } else {
+      const folded = known?.byWriterSeq(entry.writer, entry.seq - 1);
+      if (folded !== undefined && folded.written <= entry.clock) {
+        clock = Math.max(clock, folded.clock + 1);
+      }
     }
 
     effective.set(entry.id, clock);

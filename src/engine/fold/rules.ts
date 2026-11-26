@@ -56,6 +56,27 @@ export type ApplyContext = {
   flag(reason: string, detail?: unknown): void;
 };
 
+export type SqlValue = string | number | null;
+
+/** The little of SQLite a rule set needs to keep its own tables. */
+export type SqlRunner = {
+  run(sql: string, ...params: SqlValue[]): void;
+};
+
+/**
+ * Tables a rule set keeps in the SQLite projection, mirrored from its
+ * documents so they can be filtered and indexed. They hold nothing the
+ * documents do not: a refold clears them and replays every document.
+ */
+export type RuleTables = {
+  /** Idempotent DDL (`CREATE TABLE IF NOT EXISTS ...`). */
+  schema: readonly string[];
+  /** Table names, cleared before a refold. */
+  names: readonly string[];
+  /** Mirror one document. `value` is undefined when it was deleted. */
+  onDoc(sql: SqlRunner, key: string, value: unknown): void;
+};
+
 /** Fold semantics for every target under one prefix. */
 export interface RuleSet {
   /** First path segment of the targets this rule set owns. */
@@ -63,6 +84,7 @@ export interface RuleSet {
   /** Bump when `apply` changes meaning. A change forces a refold. */
   readonly version: string;
   apply(entry: Entry, ctx: ApplyContext): void;
+  readonly tables?: RuleTables;
 }
 
 export const SYS_PREFIX = "sys";

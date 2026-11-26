@@ -32,6 +32,12 @@ export type SegmentRead = {
  */
 export interface SegmentStore {
   listWriters(): Promise<WriterId[]>;
+  /**
+   * A value that changes whenever the writer's set of segments changes
+   * (created, closed, removed). It does not change when an open segment
+   * grows. Lets a reader skip writers it has already caught up with.
+   */
+  stamp(writer: WriterId): Promise<string>;
   /** Segments that may hold entries at or after `sinceSeq`, in seq order. */
   listSegments(writer: WriterId, sinceSeq?: number): Promise<SegmentRef[]>;
   /** Read a segment. A partially written last line is left for the next read. */
