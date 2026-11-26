@@ -6,7 +6,7 @@ import type { SimAction } from "./sim.js";
  * Last writer wins, and a write that had not seen the current head is
  * recorded as a conflict. Sensitive to order, like a change set's status.
  */
-const registerRules: RuleSet = {
+export const toyRegisterRules: RuleSet = {
   prefix: "reg",
   version: "1",
   apply: (entry, ctx) => {
@@ -29,7 +29,7 @@ const listRules: RuleSet = {
   },
 };
 
-export const toyRules = new RuleRegistry([registerRules, listRules]);
+export const toyRules = new RuleRegistry([toyRegisterRules, listRules]);
 
 /** Writes spread over a few shared targets so peers collide often. */
 export function toyAction(targets: number) {

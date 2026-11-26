@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { type SimOptions, runSimulation } from "./sim.js";
-import { toyAction, toyRules } from "./toyRules.js";
+import { leaseRules, leaseTarget } from "../../src/consumers/lease/leaseRules.js";
+import { RuleRegistry } from "../../src/engine/fold/rules.js";
+import type { Prng } from "./prng.js";
+import { type SimAction, type SimOptions, runSimulation } from "./sim.js";
+import { toyAction, toyRegisterRules, toyRules } from "./toyRules.js";
 
 function scenario(seed: number, overrides: Partial<SimOptions> = {}): SimOptions {
   return {
@@ -52,4 +55,50 @@ describe("oracle equivalence", () => {
     expect(result.stats.rebaseRecords).toBeGreaterThan(0);
     expect(result.stats.duplicateRebases).toBe(0);
   });
+});
+
+describe("oracle equivalence with leases in the timeline", () => {
+  const rules = new RuleRegistry([toyRegisterRules, leaseRules]);
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  /** Peers contend for a few resources while also writing ordinary entries. */
+  function leaseAction(prng: Prng, peerIndex: number): SimAction {
+    if (prng.chance(0.4)) {
+      return { target: `reg/${prng.int(0, 2)}`, kind: "set", body: { value: `p${peerIndex}` } };
+    }
+    const target = leaseTarget(prng.pick(["branch/x", "cs/1", "pr/9"]));
+    const roll = prng.next();
+    if (roll < 0.5) {
+      // TTLs of a few days, since the simulation moves a day at a time.
+      return { target, kind: "claim", body: { ttlMs: prng.int(1, 6) * DAY_MS } };
+    }
+
+    return roll < 0.75
+      ? { target, kind: "heartbeat", body: {} }
+      : roll < 0.9
+        ? { target, kind: "release", body: {} }
+        : { target, kind: "transfer", body: { to: `sim:s${prng.int(0, 2)}@host${prng.int(0, 2)}` } };
+  }
+
+  it.each([101, 102, 103, 104, 105, 106])(
+    "folds leases the same on every peer and in the unpruned log (seed %i)",
+    async (seed) => {
+      const result = await runSimulation({
+        seed,
+        rules,
+        action: leaseAction,
+        peers: 3,
+        days: 120,
+        cadenceDays: 5,
+        retentionDays: 10,
+        maxOfflineDays: 30,
+        writesPerDay: 3,
+        rebase: true,
+      });
+
+      expect(result.winnersAgree).toBe(true);
+      expect(result.stats.unsafePrunes).toBe(0);
+      expect(result.equal).toBe(true);
+    },
+  );
 });
