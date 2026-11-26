@@ -716,7 +716,7 @@ export function progressKey(writer: string, seqStart: number): string {
   return `${writer}\0${seqStart}`;
 }
 
-/** A target without its last segment: `ledger/cs_1/events` is in scope `ledger/cs_1`. */
+/** A target without its last segment: `docs/d1/notes` is in scope `docs/d1`. */
 export function scopeOf(target: string): string {
   const slash = target.lastIndexOf("/");
 

@@ -8,11 +8,11 @@ import { type Projection, toConflict, toFlag } from "./projection.js";
  * required except `limit`.
  */
 export type EntryQuery = {
-  /** Targets starting with this string, for example `lease/`. */
+  /** Targets starting with this string, for example `docs/`. */
   prefix?: string;
   /**
-   * Targets directly under this path: scope `ledger/cs_1` holds
-   * `ledger/cs_1/events` and its siblings. Indexed in log order, so this is
+   * Targets directly under this path: scope `docs/d1` holds `docs/d1/notes`
+   * and its siblings. Indexed in log order, so this is
    * the cheap way to page one record's history.
    */
   scope?: string;
