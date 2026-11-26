@@ -1,5 +1,5 @@
-import { canonicalJson, sha256Hex } from "./canonical.js";
-import type { Entry, WriterId } from "./entry.js";
+import { canonicalJson, sha256Hex } from "../../../src/engine/canonical.js";
+import type { Entry, WriterId } from "../../../src/engine/entry.js";
 import {
   type OrderedEntry,
   applyOrdered,

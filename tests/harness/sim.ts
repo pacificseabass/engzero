@@ -1,5 +1,5 @@
-import { compareOrder, nextClock } from "./model/clock.js";
-import { type Entry, type WriterId, deriveEntryId } from "./model/entry.js";
+import { compareOrder, nextClock } from "../../src/engine/clock.js";
+import { type Entry, type WriterId, deriveEntryId } from "../../src/engine/entry.js";
 import {
   type FoldResult,
   type OrderedEntry,

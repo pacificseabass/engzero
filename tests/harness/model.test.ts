@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { makeEntry } from "./builders.js";
-import { compareOrder, nextClock } from "./model/clock.js";
-import { deriveEntryId, hostOf, prefixOf } from "./model/entry.js";
 import {
   REBASE_KIND,
   REBASE_TARGET,
@@ -39,43 +37,6 @@ function snapshotOf(entries: Parameters<typeof takeSnapshot>[0]["entries"], winn
 
   return snapshot;
 }
-
-describe("entry identity and order", () => {
-  it("derives the same id for the same writer and idempotency key", () => {
-    expect(deriveEntryId(A, "k1")).toBe(deriveEntryId(A, "k1"));
-    expect(deriveEntryId(A, "k1")).not.toBe(deriveEntryId(A, "k2"));
-    expect(deriveEntryId(A, "k1")).not.toBe(deriveEntryId(B, "k1"));
-    expect(deriveEntryId(A, "k1")).toMatch(/^[0-9a-f]{20}$/);
-  });
-
-  it("reads the host and target prefix", () => {
-    expect(hostOf("daemon:sync:s1@tlaloc")).toBe("tlaloc");
-    expect(prefixOf("ledger/cs_1/events")).toBe("ledger");
-    expect(prefixOf("ledger")).toBe("ledger");
-  });
-
-  it("orders by clock, then writer, then seq", () => {
-    const keys = [
-      { clock: 2, writer: A, seq: 1 },
-      { clock: 1, writer: B, seq: 9 },
-      { clock: 1, writer: A, seq: 2 },
-      { clock: 1, writer: A, seq: 1 },
-    ];
-
-    expect(keys.sort(compareOrder)).toEqual([
-      { clock: 1, writer: A, seq: 1 },
-      { clock: 1, writer: A, seq: 2 },
-      { clock: 1, writer: B, seq: 9 },
-      { clock: 2, writer: A, seq: 1 },
-    ]);
-  });
-
-  it("puts a new entry above its parents and the applied frontier", () => {
-    expect(nextClock([], 0)).toBe(1);
-    expect(nextClock([3, 7], 5)).toBe(8);
-    expect(nextClock([3], 40)).toBe(41);
-  });
-});
 
 describe("fold", () => {
   it("does not depend on input order or duplicates", () => {

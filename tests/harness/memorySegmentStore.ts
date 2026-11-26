@@ -1,4 +1,4 @@
-import type { Entry, WriterId } from "./model/entry.js";
+import type { Entry, WriterId } from "../../src/engine/entry.js";
 import type {
   SegmentRef,
   SegmentStore,

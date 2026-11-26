@@ -1,4 +1,4 @@
-import { type Entry, deriveEntryId } from "./model/entry.js";
+import { type Entry, deriveEntryId } from "../../src/engine/entry.js";
 
 export type EntryInit = Partial<Entry> & Pick<Entry, "writer" | "seq" | "clock">;
 

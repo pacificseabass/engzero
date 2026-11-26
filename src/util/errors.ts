@@ -146,3 +146,26 @@ export class ProjectAlreadyExistsError extends RuntimeError {
     );
   }
 }
+
+export class InvalidEntryError extends RuntimeError {
+  constructor(message: string, code = "invalid-entry", options?: ErrorOptions) {
+    super(message, code, "InvalidEntryError", options);
+  }
+}
+
+/** Another process is appending as the same writer and did not let go in time. */
+export class WriterCollisionError extends RuntimeError {
+  constructor(
+    readonly writer: string,
+    message = `Another process is writing as ${writer} and did not release the writer lock.`,
+    options?: ErrorOptions,
+  ) {
+    super(message, "writer-collision", "WriterCollisionError", options);
+  }
+}
+
+export class LogError extends RuntimeError {
+  constructor(message: string, code = "log-error", options?: ErrorOptions) {
+    super(message, code, "LogError", options);
+  }
+}

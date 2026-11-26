@@ -1,5 +1,5 @@
-import { sha256Hex } from "./canonical.js";
-import { type Entry, hostOf } from "./entry.js";
+import { sha256Hex } from "../../../src/engine/canonical.js";
+import { type Entry, hostOf } from "../../../src/engine/entry.js";
 import {
   type OrderedEntry,
   type RebaseBody,

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { InvalidEntryError } from "../util/errors.js";
+
 /** `<client>:<session>@<host>`, for example `claude:s_8f2a@tlaloc`. */
 export type WriterId = string;
 
@@ -85,4 +87,84 @@ export function prefixOf(target: string): string {
   const slash = target.indexOf("/");
 
   return slash === -1 ? target : target.slice(0, slash);
+}
+
+const TIERS: readonly Tier[] = ["ephemeral", "session", "durable"];
+
+/**
+ * Check a value read from a segment and return it as an entry.
+ *
+ * This guards the read path against damaged or foreign lines. It is not a
+ * gate on what may be written: kinds and targets are open strings.
+ */
+export function parseEntry(value: unknown): Entry {
+  if (!isRecord(value)) {
+    throw new InvalidEntryError("Entry must be an object.");
+  }
+
+  const entry = value as Partial<Entry>;
+  const text = (field: keyof Entry): string => {
+    const found = entry[field];
+    if (typeof found !== "string" || found.length === 0) {
+      throw new InvalidEntryError(`Entry field "${field}" must be a non-empty string.`);
+    }
+
+    return found;
+  };
+  const count = (field: "seq" | "clock"): number => {
+    const found = entry[field];
+    if (typeof found !== "number" || !Number.isSafeInteger(found) || found < 1) {
+      throw new InvalidEntryError(`Entry field "${field}" must be a positive integer.`);
+    }
+
+    return found;
+  };
+
+  const writer = text("writer");
+  const idemKey = text("idemKey");
+  const id = text("id");
+  if (id !== deriveEntryId(writer, idemKey)) {
+    throw new InvalidEntryError(`Entry id ${id} does not match its writer and idempotency key.`);
+  }
+
+  const { parents, base, tier, cause, body } = entry;
+  if (!Array.isArray(parents) || parents.some((parent) => typeof parent !== "string")) {
+    throw new InvalidEntryError('Entry field "parents" must be a list of entry ids.');
+  }
+  if (base !== null && typeof base !== "string") {
+    throw new InvalidEntryError('Entry field "base" must be an entry id or null.');
+  }
+  if (tier === undefined || !TIERS.includes(tier)) {
+    throw new InvalidEntryError(`Entry field "tier" must be one of: ${TIERS.join(", ")}.`);
+  }
+  if (typeof entry.private !== "boolean") {
+    throw new InvalidEntryError('Entry field "private" must be a boolean.');
+  }
+  if (!isRecord(cause)) {
+    throw new InvalidEntryError('Entry field "cause" must be an object.');
+  }
+  if (!isRecord(body)) {
+    throw new InvalidEntryError('Entry field "body" must be an object.');
+  }
+
+  return {
+    id,
+    writer,
+    seq: count("seq"),
+    clock: count("clock"),
+    parents,
+    ts: text("ts"),
+    kind: text("kind"),
+    target: text("target"),
+    base,
+    tier,
+    private: entry.private,
+    idemKey,
+    cause,
+    body,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

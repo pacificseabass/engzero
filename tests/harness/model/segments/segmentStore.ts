@@ -1,4 +1,4 @@
-import type { Entry, WriterId } from "../entry.js";
+import type { Entry, WriterId } from "../../../../src/engine/entry.js";
 import type { Snapshot } from "../snapshot.js";
 
 /** One immutable run of a writer's entries, starting at `seqStart`. */
