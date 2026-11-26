@@ -1,6 +1,9 @@
 # Plan: engzero event log
 
-Status: proposed (2026-11-25)
+Status: M0 to M4 implemented on branch `feat/event-log` (2026-11-26), except the steps
+that need a person or a release. See "Where this stands" below. The steps further down
+are the plan as written before the work; where the build differs, the next two sections
+say how.
 
 Implements `engzero-event-log-prd.md` (v0.3) and `engzero-event-log-design.md` (draft
 2026-11-06). The milestones are the PRD's; this plan breaks each one into steps that can
@@ -9,6 +12,74 @@ or with the code as it stands today.
 
 M0 to M4 are planned in detail. M5 (memory) and M6 (cloud hub) are outlined only, because
 the design defers both to their own design documents.
+
+## Where this stands
+
+| Step | State | Notes |
+| :---- | :---- | :---- |
+| M0 harness and CI | Done | Without the Python prototypes. See below. |
+| M1a.1 to M1a.7 | Done | |
+| M1a.8 | Code done | No release was cut, and the week of dogfooding and the check against the real imported corpus are still to do. |
+| M1b.1 to M1b.3 | Done | |
+| M1b.4 | Partly | README done. `setup` offers `--state-type log` but still defaults to `json`. No release, no `.mcp.json`, site not touched. |
+| M2.1 to M2.4 | Done | |
+| M3.1 to M3.4 | Done | Automatic compaction is by cadence only. The 50 MB trigger is not implemented. |
+| M4.1 to M4.3 | Done | |
+| M4.4 | Doc done | `docs/sync-syncthing.md`. Nothing has been run against real Syncthing on two machines. |
+| M4.5 | Not done | The JSON store is still there, on purpose. Removing it is a release decision for after the other machines have imported. |
+
+Verification: `pnpm test` (535 tests), `pnpm test:property` (the oracle suite at the PRD's
+full ranges over 120 seeds) and `pnpm build` pass. CI runs all three.
+
+Not built: Git hooks as a reference consumer, MCP resources, latency percentiles in
+`doctor`, and everything in M5 and M6.
+
+## Built differently from the design
+
+All eight recommendations under "Decisions to make first" were taken. Beyond those:
+
+1. **No Python prototypes, so no separate reference model.** The fold, snapshot, prune
+   and rebase logic was written once, as pure functions, first under `tests/harness` and
+   then moved into `src/engine`. The oracle is a fold of the complete, unpruned log,
+   compared with what each simulated machine holds. Five mutations were tried against
+   it; it caught the three that change results.
+2. **Snapshots keep every durable entry.** The design's snapshot carries state only, and
+   pruning would then delete change-set history: an index rebuilt after a prune would
+   have lost every event older than the retention window. Snapshots here carry the
+   durable entries with the clock each was folded at. That is also what makes a refold
+   under new rules possible after pruning.
+3. **`tier` means what survives compaction.** Durable entries stay in snapshots.
+   Session and ephemeral entries are dropped once covered, and a Bloom filter remembers
+   that they were folded in. Ephemeral entries may be pruned without waiting out the
+   retention window. Lease heartbeats are ephemeral; claims, releases and transfers are
+   session tier.
+4. **More than one snapshot can exist, and they merge.** The design keeps one snapshot
+   and does not say what happens when two machines each take one while apart. Here every
+   machine adopts the same one, chosen from file names alone (entries covered, then
+   clock, then id), and the others are kept as archives whose entries are folded in
+   until a later snapshot covers them. Durable history therefore survives two machines
+   compacting independently, including the first sync of two machines that each imported
+   their own `state.json`. Entries that are not durable can be lost in that one case.
+5. **Rebase records are written by a per-machine system writer**, `engzero:sys@<host>`,
+   and only for entries written on that machine. A session-scoped writer cannot rebase
+   the entries of earlier sessions, which is what "the straggler rebases itself" would
+   otherwise need. Rebase records from any snapshot are honoured; filtering them by
+   snapshot lineage turned out to be unnecessary.
+6. **No `sys/snapshot` entries.** Snapshot files replicate in the same directory as
+   segments, so an entry announcing each one adds nothing.
+7. **The importer writes one entry per old event**, on the target that carries its
+   meaning. The design wrote status events twice, which would list them twice in every
+   timeline. Idempotency keys include the change-set id, because bare event ids are six
+   random characters and collide across change sets at this volume. State no event
+   accounts for is added as marked entries, and a round-trip test compares every field.
+8. **Consumer tables are `changesets` and `leases` only.** Events and validations are
+   read from the entries table by scope and target, which is indexed in log order. A
+   `scope_links` table lets a query by branch, pull request or ticket match every entry
+   of a change set linked to it.
+9. **`change-set show` pages validations as well as events**, so its payload does not
+   grow with history.
+10. **A writer's newest segment is never pruned**, because its next sequence number is
+    recovered from it. That leaves one small file per past session.
 
 ## Ground rules for every step
 
