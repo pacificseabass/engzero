@@ -1,15 +1,23 @@
 import type { Entry, WriterId } from "../../src/engine/entry.js";
 import type {
+  AppendResult,
+  SegmentRead,
   SegmentRef,
-  SegmentStore,
   SnapshotRef,
+  WritableSegmentStore,
 } from "../../src/engine/segments/segmentStore.js";
 import type { Snapshot } from "../../src/engine/snapshot.js";
 
-/** Segment store held in memory. One per simulated machine. */
-export class MemorySegmentStore implements SegmentStore {
+/**
+ * Segment store held in memory. Stands in for the filesystem in tests and is
+ * one simulated machine's disk in the harness. Every append is its own closed
+ * segment.
+ */
+export class MemorySegmentStore implements WritableSegmentStore {
   private readonly segments = new Map<WriterId, Map<number, Entry[]>>();
   private readonly snapshots = new Map<string, Snapshot>();
+  private readonly lastSeq = new Map<WriterId, number>();
+  private readonly ids = new Map<WriterId, Map<string, Entry>>();
 
   async listWriters(): Promise<WriterId[]> {
     return [...this.segments.keys()].sort();
@@ -19,22 +27,23 @@ export class MemorySegmentStore implements SegmentStore {
     const starts = [...(this.segments.get(writer)?.keys() ?? [])].sort((a, b) => a - b);
     // The last segment starting at or before `sinceSeq` may still hold it.
     let first = 0;
-    for (let i = 0; i < starts.length; i += 1) {
-      if ((starts[i] as number) <= sinceSeq) {
-        first = i;
+    starts.forEach((seqStart, index) => {
+      if (seqStart <= sinceSeq) {
+        first = index;
       }
-    }
+    });
 
     return starts.slice(first).map((seqStart) => ({ writer, seqStart, open: false }));
   }
 
-  async read(ref: SegmentRef): Promise<Entry[]> {
-    const entries = this.segments.get(ref.writer)?.get(ref.seqStart);
-    if (entries === undefined) {
-      throw new Error(`No segment ${ref.writer}/${ref.seqStart}.`);
-    }
+  async read(ref: SegmentRef, fromOffset = 0): Promise<SegmentRead> {
+    const entries = this.segments.get(ref.writer)?.get(ref.seqStart) ?? [];
 
-    return entries.map((entry) => structuredClone(entry));
+    return {
+      entries: entries.slice(fromOffset).map((entry) => structuredClone(entry)),
+      nextOffset: Math.max(fromOffset, entries.length),
+      damaged: 0,
+    };
   }
 
   async write(writer: WriterId, seqStart: number, entries: Entry[]): Promise<SegmentRef> {
@@ -66,11 +75,13 @@ export class MemorySegmentStore implements SegmentStore {
       throw new Error(`No snapshot ${ref.id}.`);
     }
 
-    return snapshot;
+    return structuredClone(snapshot);
   }
 
   async writeSnapshot(snapshot: Snapshot): Promise<SnapshotRef> {
-    this.snapshots.set(snapshot.id, snapshot);
+    if (!this.snapshots.has(snapshot.id)) {
+      this.snapshots.set(snapshot.id, structuredClone(snapshot));
+    }
 
     return { id: snapshot.id, clock: snapshot.clock };
   }
@@ -78,4 +89,28 @@ export class MemorySegmentStore implements SegmentStore {
   async removeSnapshot(ref: SnapshotRef): Promise<void> {
     this.snapshots.delete(ref.id);
   }
+
+  async append(
+    writer: WriterId,
+    id: string,
+    make: (seq: number) => Entry,
+  ): Promise<AppendResult> {
+    const known = this.ids.get(writer) ?? new Map<string, Entry>();
+    this.ids.set(writer, known);
+    const existing = known.get(id);
+    if (existing !== undefined) {
+      return { entry: structuredClone(existing), duplicate: true };
+    }
+
+    const entry = structuredClone(make((this.lastSeq.get(writer) ?? 0) + 1));
+    this.lastSeq.set(writer, entry.seq);
+    known.set(entry.id, entry);
+    await this.write(writer, entry.seq, [entry]);
+
+    return { entry: structuredClone(entry), duplicate: false };
+  }
+
+  async closeWriter(): Promise<void> {}
+
+  async close(): Promise<void> {}
 }

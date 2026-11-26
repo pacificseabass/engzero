@@ -444,7 +444,7 @@ async function replicate(from: Peer, to: Peer): Promise<boolean> {
       if (to.hasSegment(key) || to.deletedSegments.has(key)) {
         continue;
       }
-      for (const entry of await from.store.read(ref)) {
+      for (const entry of (await from.store.read(ref)).entries) {
         await to.receiveSegment(entry);
       }
       changed = true;

@@ -1,7 +1,7 @@
 import type { Entry, WriterId } from "../entry.js";
 import type { Snapshot } from "../snapshot.js";
 
-/** One immutable run of a writer's entries, starting at `seqStart`. */
+/** One run of a writer's entries, starting at `seqStart`. */
 export type SegmentRef = {
   writer: WriterId;
   seqStart: number;
@@ -14,6 +14,17 @@ export type SnapshotRef = {
   clock: number;
 };
 
+export type SegmentRead = {
+  entries: Entry[];
+  /**
+   * Where to resume reading this segment. Opaque to callers: pass it back as
+   * `fromOffset` to read only what was appended since.
+   */
+  nextOffset: number;
+  /** Complete lines that could not be read as entries and were skipped. */
+  damaged: number;
+};
+
 /**
  * Where segments and snapshots live. Replication between machines is set
  * union over what this interface lists, so every implementation must treat a
@@ -23,7 +34,8 @@ export interface SegmentStore {
   listWriters(): Promise<WriterId[]>;
   /** Segments that may hold entries at or after `sinceSeq`, in seq order. */
   listSegments(writer: WriterId, sinceSeq?: number): Promise<SegmentRef[]>;
-  read(ref: SegmentRef): Promise<Entry[]>;
+  /** Read a segment. A partially written last line is left for the next read. */
+  read(ref: SegmentRef, fromOffset?: number): Promise<SegmentRead>;
   /** Store a closed segment. Writing the same segment twice is a no-op. */
   write(writer: WriterId, seqStart: number, entries: Entry[]): Promise<SegmentRef>;
   remove(ref: SegmentRef): Promise<void>;
@@ -31,4 +43,25 @@ export interface SegmentStore {
   readSnapshot(ref: SnapshotRef): Promise<Snapshot>;
   writeSnapshot(snapshot: Snapshot): Promise<SnapshotRef>;
   removeSnapshot(ref: SnapshotRef): Promise<void>;
+}
+
+export type AppendResult = {
+  entry: Entry;
+  /** True when the writer already had an entry with this id and nothing was written. */
+  duplicate: boolean;
+};
+
+/** A segment store this machine can append to. */
+export interface WritableSegmentStore extends SegmentStore {
+  /**
+   * Append one entry for `writer`, or return the entry it already has with
+   * this id. `make` receives the next seq for the writer. Processes that share
+   * a writer are serialized; appends by different writers never wait on each
+   * other.
+   */
+  append(writer: WriterId, id: string, make: (seq: number) => Entry): Promise<AppendResult>;
+  /** Close the writer's open segment so other machines can read it. */
+  closeWriter(writer: WriterId): Promise<void>;
+  /** Flush and close everything this process has open. */
+  close(): Promise<void>;
 }
