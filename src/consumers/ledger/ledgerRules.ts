@@ -12,6 +12,9 @@ import {
 import { isTerminal, suggest } from "./lifecycle.js";
 
 const KNOWN_KINDS: ReadonlySet<string> = new Set(KNOWN_EVENT_KINDS);
+
+/** Kind of an entry that undoes an earlier one. */
+export const REVERT_KIND = "revert";
 const LINK_FIELDS = ["branch", "pr", "ticket", "worktree"] as const;
 
 /** Fields of a `meta` body that are copied onto the change set as given. */
@@ -117,8 +120,10 @@ function applyStatus(doc: ChangeSetDoc, entry: Entry, ctx: ApplyContext): Change
 
     return doc;
   }
-  if (isTerminal(doc.status)) {
-    // Recorded, but a closed or abandoned change set stays that way.
+  const reverting = entry.kind === REVERT_KIND;
+  if (isTerminal(doc.status) && !reverting) {
+    // Recorded, but a closed or abandoned change set stays that way. Only an
+    // explicit revert of the close reopens it.
     ctx.flag("after-terminal", { from: doc.status, to });
 
     return doc;
@@ -126,11 +131,15 @@ function applyStatus(doc: ChangeSetDoc, entry: Entry, ctx: ApplyContext): Change
   if (ctx.conflict && ctx.head !== undefined) {
     ctx.recordConflict();
   }
-  if (suggest(doc.status, to) === "off-lifecycle") {
+  if (!reverting && suggest(doc.status, to) === "off-lifecycle") {
     ctx.flag("off-lifecycle", { from: doc.status, to });
   }
 
   const next: ChangeSetDoc = { ...doc, status: to };
+  if (reverting && !isTerminal(to)) {
+    delete next.closedAt;
+    delete next.reviewSummary;
+  }
   if (isTerminal(to)) {
     next.closedAt = entryTime(entry);
     const summary = entry.body.reviewSummary ?? entry.body.text;
@@ -144,16 +153,34 @@ function applyStatus(doc: ChangeSetDoc, entry: Entry, ctx: ApplyContext): Change
 
 function applyPlan(doc: ChangeSetDoc, entry: Entry): ChangeSetDoc {
   const item = entry.body.item;
+  if (typeof item !== "string") {
+    return doc;
+  }
+  if (entry.kind === REVERT_KIND) {
+    return { ...doc, plan: withoutLast(doc.plan, item) };
+  }
 
-  return typeof item === "string" ? { ...doc, plan: [...doc.plan, item] } : doc;
+  return { ...doc, plan: [...doc.plan, item] };
 }
 
 function applyFile(doc: ChangeSetDoc, entry: Entry): ChangeSetDoc {
   const path = entry.body.path;
+  if (typeof path !== "string") {
+    return doc;
+  }
+  if (entry.kind === REVERT_KIND) {
+    return { ...doc, filesChanged: withoutLast(doc.filesChanged, path) };
+  }
 
-  return typeof path === "string" && !doc.filesChanged.includes(path)
-    ? { ...doc, filesChanged: [...doc.filesChanged, path] }
-    : doc;
+  return doc.filesChanged.includes(path)
+    ? doc
+    : { ...doc, filesChanged: [...doc.filesChanged, path] };
+}
+
+function withoutLast(items: readonly string[], item: string): string[] {
+  const index = items.lastIndexOf(item);
+
+  return index === -1 ? [...items] : [...items.slice(0, index), ...items.slice(index + 1)];
 }
 
 /**

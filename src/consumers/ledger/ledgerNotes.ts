@@ -38,6 +38,10 @@ export class LedgerNotes {
   }
 
   async handle(change: EngineChange): Promise<void> {
+    if (change.source === "poll") {
+      // Folded by another process on this machine, which rendered the notes.
+      return;
+    }
     const changeSets = new Set<string>();
     const projects = new Set<string>();
 

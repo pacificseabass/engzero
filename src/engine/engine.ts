@@ -66,7 +66,12 @@ export type EmitResult = {
 
 /** What changed in the projection, for anything derived from it. */
 export type EngineChange = {
-  source: "emit" | "sync";
+  /**
+   * `emit`: written by this engine. `sync`: read by this engine from segments
+   * nobody had folded. `poll`: folded by another process on this machine,
+   * which has already done whatever follows from it there.
+   */
+  source: "emit" | "sync" | "poll";
   /** Entries applied for the first time. */
   entries: Entry[];
   /** Document keys whose value changed. */
@@ -102,6 +107,10 @@ export class Engine {
   private ready: Promise<void> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private notifying = 0;
+  /** Highest index row `poll` has looked at. */
+  private seenRow = 0;
+  /** Entries above `seenRow` that listeners have already been told about. */
+  private readonly announced = new Set<string>();
 
   constructor(options: EngineOptions) {
     this.writer = formatWriterId(options.writer);
@@ -172,6 +181,7 @@ export class Engine {
         // the meantime. Rare, and a refold puts both in order.
         docs = await this.refold();
       }
+      this.announced.add(entry.id);
       await this.notify({ source: "emit", entries: [entry], docs });
 
       return this.result(entry, false);
@@ -187,6 +197,37 @@ export class Engine {
       await this.prepare();
 
       return this.catchUp();
+    });
+  }
+
+  /**
+   * Tell listeners about entries another process on this machine has folded
+   * since the last call. Returns how many there were.
+   */
+  poll(): Promise<number> {
+    return this.serialize(async () => {
+      await this.prepare();
+      if (this.projection.isDirty()) {
+        await this.catchUp();
+      }
+      const rows = this.projection.all<{ row: number; id: string }>(
+        "SELECT rowid AS row, id FROM entries WHERE rowid > ? ORDER BY rowid",
+        this.seenRow,
+      );
+      const entries: Entry[] = [];
+      for (const row of rows) {
+        this.seenRow = Math.max(this.seenRow, row.row);
+        if (this.announced.delete(row.id)) {
+          continue;
+        }
+        const found = getEntry(this.projection, row.id);
+        if (found !== null) {
+          entries.push(found.entry);
+        }
+      }
+      await this.notify({ source: "poll", entries, docs: [] });
+
+      return entries.length;
     });
   }
 
@@ -293,6 +334,7 @@ export class Engine {
       this.ready = (async () => {
         this.projection.open();
         await this.catchUp();
+        this.markSeen();
       })();
       this.ready.catch(() => {
         this.ready = null;
@@ -365,6 +407,10 @@ export class Engine {
       docs = await this.refold();
     }
     if (unseen.length > 0) {
+      // Announced here, so a later poll must not announce them again.
+      for (const entry of unseen) {
+        this.announced.add(entry.id);
+      }
       await this.notify({ source: "sync", entries: unseen, docs });
     }
 
@@ -404,6 +450,8 @@ export class Engine {
 
     this.projection.rebuild(entries, snapshot, updates);
     this.projection.setWriterStamps(stamps);
+    // A rebuild renumbers the index rows.
+    this.markSeen();
 
     const changed: string[] = [];
     const after = this.projection.all<{ key: string; value: string }>(
@@ -417,6 +465,13 @@ export class Engine {
     }
 
     return [...changed, ...before.keys()];
+  }
+
+  /** Everything folded so far has been announced, or needs no announcing. */
+  private markSeen(): void {
+    this.seenRow =
+      this.projection.get<{ row: number | null }>("SELECT MAX(rowid) AS row FROM entries")?.row ?? 0;
+    this.announced.clear();
   }
 
   /** The snapshot to fold from. Snapshots are wired in with compaction. */

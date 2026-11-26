@@ -27,6 +27,7 @@ export const KNOWN_EVENT_KINDS = [
   "failure_recorded",
   "memory_written",
   "closed",
+  "revert",
 ] as const;
 
 export const KNOWN_STATUSES = [

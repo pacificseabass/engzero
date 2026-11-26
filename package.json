@@ -6,6 +6,15 @@
   "engines": {
     "node": ">=24"
   },
+  "main": "./dist/sdk/index.js",
+  "types": "./dist/sdk/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/index.d.ts",
+      "default": "./dist/sdk/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "engzero": "./dist/cli/index.js"
   },
