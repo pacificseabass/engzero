@@ -5,8 +5,8 @@ import type {
   ProjectManifest,
   RiskProfile,
 } from "../../projects/projectTypes.js";
-import { loadRuntime } from "../../runtime/createRuntime.js";
 import { ProjectNotFoundError, RuntimeError } from "../../util/errors.js";
+import { withRuntime } from "../runtime.js";
 
 type ProjectInitOptions = {
   name?: string;
@@ -40,15 +40,17 @@ export function addProjectSubcommand(program: Command): void {
     .option("--risk <risk>", "Risk profile: low, medium, or high")
     .option("--json", "Print created project as JSON")
     .action(async (projectId: string, options: ProjectInitOptions) => {
-      const runtime = await loadRuntime();
-      const { project, note } = await runtime.projects.init({
-        projectId,
-        name: options.name,
-        projectType: options.type,
-        memoryNamespace: options.memoryNamespace,
-        vaultNamespace: options.vault,
-        riskProfile: parseRiskProfile(options.risk),
-      });
+      const riskProfile = parseRiskProfile(options.risk);
+      const { project, note } = await withRuntime((runtime) =>
+        runtime.projects.init({
+          projectId,
+          name: options.name,
+          projectType: options.type,
+          memoryNamespace: options.memoryNamespace,
+          vaultNamespace: options.vault,
+          riskProfile,
+        }),
+      );
 
       console.log(formatProjectInit(project, options, note));
     });
@@ -58,8 +60,7 @@ export function addProjectSubcommand(program: Command): void {
     .description("List registered projects")
     .option("--json", "Print projects as JSON")
     .action(async (options: ProjectListOptions) => {
-      const runtime = await loadRuntime();
-      const projects = await runtime.projects.list();
+      const projects = await withRuntime((runtime) => runtime.projects.list());
 
       console.log(formatProjectList(projects, options));
     });
@@ -69,8 +70,7 @@ export function addProjectSubcommand(program: Command): void {
     .description("Show a registered project")
     .option("--json", "Print project as JSON")
     .action(async (projectId: string, options: ProjectShowOptions) => {
-      const runtime = await loadRuntime();
-      const project = await runtime.projects.get(projectId);
+      const project = await withRuntime((runtime) => runtime.projects.get(projectId));
 
       if (project === null) {
         throw new ProjectNotFoundError(`Project not found: ${projectId}`);

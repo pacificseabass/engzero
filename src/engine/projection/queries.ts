@@ -235,10 +235,14 @@ export function listDocs<T = unknown>(
 
 export function listConflicts(
   projection: Projection,
-  filter: { prefix?: string; openOnly?: boolean } = {},
+  filter: { prefix?: string; openOnly?: boolean; entryId?: string } = {},
 ): Conflict[] {
   const where: string[] = [];
   const params: SqlValue[] = [];
+  if (filter.entryId !== undefined) {
+    where.push("entry_id = ?");
+    params.push(filter.entryId);
+  }
   if (filter.prefix !== undefined) {
     where.push("target >= ? AND target < ?");
     params.push(filter.prefix, upperBound(filter.prefix));

@@ -8,6 +8,7 @@ import type { VaultCapability, VaultConfig } from "../vaults/vaultTypes.js";
 import {
   DEFAULT_CONFIG_ENV_VAR,
   getDefaultConfigPath,
+  getDefaultLogStatePath,
   getDefaultStatePath,
 } from "./defaultConfig.js";
 import type {
@@ -102,6 +103,19 @@ function normalizeState(
   homeDir: string,
 ): AgentRuntimeConfig["state"] {
   const stateType = readOptionalString(raw.state?.type, "state.type") ?? "json";
+  const configuredPath = readOptionalString(raw.state?.path, "state.path");
+
+  if (stateType === "log") {
+    const path = resolvePath(configuredPath ?? getDefaultLogStatePath(homeDir), homeDir);
+    if (path.endsWith(".json")) {
+      throw new ConfigError(
+        `state.path must be a directory when state.type is "log", but got ${path}. ` +
+          "Import that file with `engzero import state-json` and point state.path at a directory.",
+      );
+    }
+
+    return { type: "log", path };
+  }
 
   if (stateType !== "json") {
     throw new ConfigError(`Unsupported state.type "${stateType}".`);
@@ -109,11 +123,7 @@ function normalizeState(
 
   return {
     type: "json",
-    path: resolvePath(
-      readOptionalString(raw.state?.path, "state.path") ??
-      getDefaultStatePath(homeDir),
-      homeDir,
-    ),
+    path: resolvePath(configuredPath ?? getDefaultStatePath(homeDir), homeDir),
   };
 }
 

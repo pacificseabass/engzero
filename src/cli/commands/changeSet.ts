@@ -1,17 +1,15 @@
 import { type Command } from "commander";
 
-import type { ChangeSetFilter } from "../../changeSets/changeSetService.js";
 import type {
   ChangeSet,
-  ChangeSetEvent,
-  ChangeSetStatus,
+  ChangeSetSummary,
   RiskLevel,
-  ValidationRecord,
-} from "../../changeSets/changeSetTypes.js";
-import { loadRuntime } from "../../runtime/createRuntime.js";
+} from "../../consumers/ledger/ledgerTypes.js";
+import type { ChangeSetFilter } from "../../consumers/ledger/operations.js";
 import { ChangeSetNotFoundError, RuntimeError } from "../../util/errors.js";
+import { withRuntime } from "../runtime.js";
 
-const STATUSES: ChangeSetStatus[] = [
+const STATUSES = [
   "created",
   "planning",
   "executing",
@@ -20,9 +18,9 @@ const STATUSES: ChangeSetStatus[] = [
   "deployed",
   "failed",
   "closed",
-];
+] as const;
 
-const EVENT_TYPES: ChangeSetEvent["type"][] = [
+const EVENT_TYPES = [
   "created",
   "status_changed",
   "note",
@@ -32,30 +30,13 @@ const EVENT_TYPES: ChangeSetEvent["type"][] = [
   "failure_recorded",
   "memory_written",
   "closed",
-];
+] as const;
 
-const SOURCES: ChangeSet["source"][] = [
-  "chat",
-  "cli",
-  "obsidian",
-  "watcher",
-  "manual",
-];
+const SOURCES = ["chat", "cli", "obsidian", "watcher", "manual"] as const;
 
-const VALIDATION_KINDS: ValidationRecord["kind"][] = [
-  "test",
-  "build",
-  "lint",
-  "manual",
-  "other",
-];
+const VALIDATION_KINDS = ["test", "build", "lint", "manual", "other"] as const;
 
-const VALIDATION_STATUSES: ValidationRecord["status"][] = [
-  "passed",
-  "failed",
-  "skipped",
-  "unknown",
-];
+const VALIDATION_STATUSES = ["passed", "failed", "skipped", "unknown"] as const;
 
 type JsonOption = { json?: boolean };
 
@@ -82,21 +63,22 @@ export function addChangeSetSubcommand(program: Command): void {
         source: string;
         json?: boolean;
       }) => {
-        const { changeSets: service } = await loadRuntime();
-        const created = await service.create({
-          projectId: options.project,
-          goal: options.goal,
-          title: options.title,
-          source: parseChoice(options.source, SOURCES, "source"),
-          riskLevel:
-            options.risk === undefined
-              ? undefined
-              : parseChoice<RiskLevel>(
-                  options.risk,
-                  ["low", "medium", "high"],
-                  "risk level",
-                ),
-        });
+        const created = await withRuntime(({ changeSets }) =>
+          changeSets.create({
+            projectId: options.project,
+            goal: options.goal,
+            title: options.title,
+            source: parseChoice(options.source, SOURCES, "source"),
+            riskLevel:
+              options.risk === undefined
+                ? undefined
+                : parseChoice<RiskLevel>(
+                    options.risk,
+                    ["low", "medium", "high"],
+                    "risk level",
+                  ),
+          }),
+        );
 
         console.log(formatChangeSetCreate(created, options));
       },
@@ -117,9 +99,9 @@ export function addChangeSetSubcommand(program: Command): void {
               ? undefined
               : parseChoice(options.status, STATUSES, "status"),
         };
-        const { changeSets: service } = await loadRuntime();
+        const found = await withRuntime(({ changeSets }) => changeSets.list(filter));
 
-        console.log(formatChangeSetList(await service.list(filter), options));
+        console.log(formatChangeSetList(found, options));
       },
     );
 
@@ -128,8 +110,7 @@ export function addChangeSetSubcommand(program: Command): void {
     .description("Show a change set")
     .option("--json", "Print change set as JSON")
     .action(async (id: string, options: JsonOption) => {
-      const { changeSets: service } = await loadRuntime();
-      const found = await service.get(id);
+      const found = await withRuntime(({ changeSets }) => changeSets.get(id));
 
       if (found === null) {
         throw new ChangeSetNotFoundError(`Change set not found: ${id}`);
@@ -143,11 +124,8 @@ export function addChangeSetSubcommand(program: Command): void {
     .description("Move a change set to a new status")
     .option("--json", "Print updated change set as JSON")
     .action(async (id: string, status: string, options: JsonOption) => {
-      const { changeSets: service } = await loadRuntime();
-      const updated = await service.setStatus(
-        id,
-        parseChoice(status, STATUSES, "status"),
-      );
+      const next = parseChoice(status, STATUSES, "status");
+      const updated = await withRuntime(({ changeSets }) => changeSets.setStatus(id, next));
 
       console.log(formatChangeSetUpdate(updated, options));
     });
@@ -163,11 +141,10 @@ export function addChangeSetSubcommand(program: Command): void {
         id: string,
         options: { message: string; type: string; json?: boolean },
       ) => {
-        const { changeSets: service } = await loadRuntime();
-        const updated = await service.appendEvent(id, {
-          type: parseChoice(options.type, EVENT_TYPES, "event type"),
-          message: options.message,
-        });
+        const type = parseChoice(options.type, EVENT_TYPES, "event type");
+        const updated = await withRuntime(({ changeSets }) =>
+          changeSets.appendEvent(id, { type, message: options.message }),
+        );
 
         console.log(formatChangeSetUpdate(updated, options));
       },
@@ -180,14 +157,11 @@ export function addChangeSetSubcommand(program: Command): void {
     .requiredOption("--item <item>", "Plan item")
     .option("--json", "Print updated change set as JSON")
     .action(async (id: string, options: { item: string; json?: boolean }) => {
-      const { changeSets: service } = await loadRuntime();
-
-      console.log(
-        formatChangeSetUpdate(
-          await service.addPlanItem(id, options.item),
-          options,
-        ),
+      const updated = await withRuntime(({ changeSets }) =>
+        changeSets.addPlanItem(id, options.item),
       );
+
+      console.log(formatChangeSetUpdate(updated, options));
     });
 
   const file = changeSet.command("file").description("Track changed files");
@@ -197,14 +171,11 @@ export function addChangeSetSubcommand(program: Command): void {
     .requiredOption("--path <path>", "File path")
     .option("--json", "Print updated change set as JSON")
     .action(async (id: string, options: { path: string; json?: boolean }) => {
-      const { changeSets: service } = await loadRuntime();
-
-      console.log(
-        formatChangeSetUpdate(
-          await service.addFileChanged(id, options.path),
-          options,
-        ),
+      const updated = await withRuntime(({ changeSets }) =>
+        changeSets.addFileChanged(id, options.path),
       );
+
+      console.log(formatChangeSetUpdate(updated, options));
     });
 
   const validation = changeSet
@@ -229,17 +200,15 @@ export function addChangeSetSubcommand(program: Command): void {
           json?: boolean;
         },
       ) => {
-        const { changeSets: service } = await loadRuntime();
-        const updated = await service.addValidation(id, {
+        const validation = {
           kind: parseChoice(options.kind, VALIDATION_KINDS, "validation kind"),
-          status: parseChoice(
-            options.status,
-            VALIDATION_STATUSES,
-            "validation status",
-          ),
+          status: parseChoice(options.status, VALIDATION_STATUSES, "validation status"),
           summary: options.summary,
           command: options.command,
-        });
+        };
+        const updated = await withRuntime(({ changeSets }) =>
+          changeSets.addValidation(id, validation),
+        );
 
         console.log(formatChangeSetUpdate(updated, options));
       },
@@ -251,11 +220,11 @@ export function addChangeSetSubcommand(program: Command): void {
     .requiredOption("--summary <summary>", "Review summary")
     .option("--json", "Print closed change set as JSON")
     .action(async (id: string, options: { summary: string; json?: boolean }) => {
-      const { changeSets: service } = await loadRuntime();
-
-      console.log(
-        formatChangeSetUpdate(await service.close(id, options.summary), options),
+      const closed = await withRuntime(({ changeSets }) =>
+        changeSets.close(id, options.summary),
       );
+
+      console.log(formatChangeSetUpdate(closed, options));
     });
 }
 
@@ -300,7 +269,7 @@ export function formatChangeSetUpdate(
 }
 
 export function formatChangeSetList(
-  changeSets: ChangeSet[],
+  changeSets: ChangeSetSummary[],
   options: JsonOption = {},
 ): string {
   if (options.json) {

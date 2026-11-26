@@ -1,7 +1,15 @@
 import type { VaultConfig } from "../vaults/vaultTypes.js";
 
+/**
+ * Where engzero keeps its state.
+ *
+ * - `log`: the event log. `path` is a directory holding `log/` (the only
+ *   part meant to be synced between machines) and the local `index.sqlite`.
+ * - `json`: the original single `state.json`. `path` is that file. It is
+ *   frozen and is imported into the log with `engzero import state-json`.
+ */
 export type StateConfig = {
-  type: "json";
+  type: "json" | "log";
   path: string;
 };
 

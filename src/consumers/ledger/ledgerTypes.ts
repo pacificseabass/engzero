@@ -131,8 +131,8 @@ export type ValidationRecord = {
   timestamp: string;
   kind: string;
   command?: string;
-  /** What the validation concluded. */
-  verdict: string;
+  /** What the validation concluded. Absent on the `state.json` backend. */
+  verdict?: string;
   /** Same value as `verdict`, under the name `state.json` used. */
   status: string;
   /** Exit code of the runner, which is separate from the verdict. */
@@ -146,18 +146,26 @@ export type ValidationRecord = {
   logPath?: string;
 };
 
+/** A change set without its timeline. What `list` returns. */
+export type ChangeSetSummary = Omit<ChangeSetDoc, "links"> & {
+  /** Absent on the `state.json` backend. */
+  links?: ChangeSetLinks;
+};
+
 /**
  * A change set as callers see it: its folded state, plus a page of its
  * timeline and its validations.
+ *
+ * `eventCount` and `eventsCursor` are absent on the `state.json` backend,
+ * which always returns the whole timeline.
  */
-export type ChangeSet = Omit<ChangeSetDoc, "links"> & {
-  links: ChangeSetLinks;
+export type ChangeSet = ChangeSetSummary & {
   testsRun: ValidationRecord[];
   /** The most recent events, oldest first. See `eventCount` for the total. */
   events: ChangeSetEvent[];
-  eventCount: number;
+  eventCount?: number;
   /** Pass to `events()` to read the page before `events`. Null at the start. */
-  eventsCursor: string | null;
+  eventsCursor?: string | null;
 };
 
 export const LEDGER_PREFIX = "ledger";

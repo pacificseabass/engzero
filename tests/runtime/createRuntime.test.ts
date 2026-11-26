@@ -8,13 +8,16 @@ import { stringify } from "yaml";
 import type { AgentRuntimeConfig } from "../../src/config/configSchema.js";
 import { renderProjectManifestNote } from "../../src/projects/projectManifest.js";
 import { renderChangeSetNote } from "../../src/changeSets/changeSetRenderer.js";
-import { createRuntime, loadRuntime } from "../../src/runtime/createRuntime.js";
+import { type Runtime, createRuntime, loadRuntime } from "../../src/runtime/createRuntime.js";
 import { JsonStateStore } from "../../src/state/jsonStateStore.js";
 
 const tempDirs: string[] = [];
+const runtimes: Runtime[] = [];
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  await Promise.all(runtimes.map((runtime) => runtime.close().catch(() => undefined)));
+  runtimes.length = 0;
   await Promise.all(tempDirs.map((path) => rm(path, { recursive: true, force: true })));
   tempDirs.length = 0;
 });
@@ -112,5 +115,110 @@ describe("runtime construction", () => {
     await expect(second.projects.list()).resolves.toEqual([]);
     await expect(second.changeSets.list()).resolves.toEqual([]);
     await expect(readdir(secondFixture.rootPath)).resolves.toEqual(["config.yaml"]);
+  });
+});
+
+describe("runtime construction on the event log", () => {
+  async function createLogFixture() {
+    const rootPath = await mkdtemp(join(tmpdir(), "engzero-runtime-log-"));
+    tempDirs.push(rootPath);
+    const configPath = join(rootPath, "config.yaml");
+    const config: AgentRuntimeConfig = {
+      agent: { name: "engzero", timezone: "UTC" },
+      state: { type: "log", path: join(rootPath, "state") },
+      vaults: [{
+        id: "agent",
+        label: "Agent Vault",
+        rootPath: join(rootPath, "vault"),
+        capabilities: ["read", "write", "append"],
+      }],
+      projects: { defaultProjectId: "demo" },
+    };
+    await writeFile(configPath, stringify({
+      agent: config.agent,
+      state: config.state,
+      vaults: config.vaults.map(({ rootPath, ...vault }) => ({ ...vault, root_path: rootPath })),
+      projects: { default_project_id: "demo" },
+    }));
+    const open = async () => {
+      const runtime = await loadRuntime({ env: { ENGZERO_CONFIG: configPath } });
+      runtimes.push(runtime);
+
+      return runtime;
+    };
+
+    return { rootPath, configPath, config, open };
+  }
+
+  it("assembles and loads runtimes without writing files or logging", async () => {
+    const { rootPath, config, open } = await createLogFixture();
+    const output = ["log", "error", "warn", "info", "debug"] as const;
+    const spies = output.map((method) => vi.spyOn(console, method).mockImplementation(() => {}));
+
+    const runtime = createRuntime(config);
+    runtimes.push(runtime);
+    const loaded = await open();
+
+    expect(loaded.config).toEqual(config);
+    expect(runtime.engine).toBeDefined();
+    await expect(readdir(rootPath)).resolves.toEqual(["config.yaml"]);
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("takes the writer from the options it is given", () => {
+    const runtime = createRuntime(
+      { agent: { name: "e", timezone: "UTC" }, state: { type: "log", path: "/nowhere" }, vaults: [], projects: {} },
+      { writer: { client: "daemon:sync", session: "d1", host: "tlaloc", env: {} } },
+    );
+    runtimes.push(runtime);
+
+    expect(runtime.engine?.writer).toBe("daemon:sync:d1@tlaloc");
+  });
+
+  it("shares state across operations and persists it in the log across runtimes", async () => {
+    const { rootPath, config, open } = await createLogFixture();
+    const runtime = await open();
+    const { project, note } = await runtime.projects.init({ projectId: "demo", name: "Demo Project" });
+    await expect(runtime.projects.get("demo")).resolves.toEqual(project);
+
+    const changeSet = await runtime.changeSets.create({
+      projectId: "demo",
+      goal: "Record shared runtime work",
+      source: "cli",
+    });
+    const updated = await runtime.changeSets.addPlanItem(changeSet.id, "Extract runtime construction");
+    expect(updated.plan).toEqual(["Extract runtime construction"]);
+
+    const reloaded = await open();
+    await expect(reloaded.projects.list()).resolves.toEqual([project]);
+    await expect(reloaded.changeSets.get(changeSet.id)).resolves.toEqual(updated);
+    await expect(reloaded.changeSets.list({ projectId: "demo" })).resolves.toMatchObject([
+      { id: changeSet.id, plan: ["Extract runtime construction"] },
+    ]);
+    await expect(readFile(note.absolutePath, "utf8")).resolves.toBe(renderProjectManifestNote(project));
+    await expect(readFile(join(config.vaults[0].rootPath, updated.obsidianPath), "utf8"))
+      .resolves.toBe(renderChangeSetNote(updated).contents);
+
+    // The state directory holds the log, the index beside it, and the locks.
+    expect((await readdir(join(rootPath, "state"))).sort()).toEqual(
+      expect.arrayContaining(["index.sqlite", "locks", "log"]),
+    );
+
+    // A runtime keeps service instances, but does not cache what is stored.
+    await reloaded.changeSets.appendEvent(changeSet.id, { type: "note", message: "Written by another runtime" });
+    expect((await runtime.changeSets.get(changeSet.id))?.events.at(-1)?.message)
+      .toBe("Written by another runtime");
+  });
+
+  it("closes the writer's segment so other machines can read it", async () => {
+    const { rootPath, open } = await createLogFixture();
+    const runtime = await open();
+    await runtime.projects.init({ projectId: "demo" });
+    const logDir = join(rootPath, "state", "log");
+    const [writerDir] = await readdir(logDir);
+
+    expect(await readdir(join(logDir, writerDir as string))).toEqual(["00000001.ndjson.open"]);
+    await runtime.close();
+    expect(await readdir(join(logDir, writerDir as string))).toEqual(["00000001.ndjson"]);
   });
 });

@@ -1,8 +1,8 @@
 import { type Command } from "commander";
 
 import { loadConfig } from "../../config/loadConfig.js";
-import { loadRuntime } from "../../runtime/createRuntime.js";
 import { checkVaults } from "../../vaults/vaultChecker.js";
+import { withRuntime } from "../runtime.js";
 
 export function addVaultSubcommand(program: Command): void {
   const vault = program
@@ -13,9 +13,9 @@ export function addVaultSubcommand(program: Command): void {
     .command("list")
     .description("List configured vaults")
     .action(async () => {
-      const { vaults } = await loadRuntime();
+      const configured = await withRuntime(async ({ vaults }) => vaults.list());
 
-      for (const vault of vaults.list()) {
+      for (const vault of configured) {
         console.log(
           [
             vault.id,

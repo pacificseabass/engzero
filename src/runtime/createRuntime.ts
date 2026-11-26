@@ -1,6 +1,21 @@
-import { ChangeSetService } from "../changeSets/changeSetService.js";
+import { join } from "node:path";
+
+import { ChangeSetService as JsonChangeSetService } from "../changeSets/changeSetService.js";
+import { LegacyChangeSetOperations } from "../changeSets/legacyChangeSetOperations.js";
 import type { AgentRuntimeConfig } from "../config/configSchema.js";
 import { loadConfig, type LoadConfigOptions } from "../config/loadConfig.js";
+import { ChangeSetService } from "../consumers/ledger/changeSetService.js";
+import { LedgerNotes } from "../consumers/ledger/ledgerNotes.js";
+import { ledgerRules, projectRules } from "../consumers/ledger/ledgerRules.js";
+import type {
+  ChangeSetOperations,
+  ProjectOperationsApi,
+} from "../consumers/ledger/operations.js";
+import { LogProjectOperations } from "../consumers/ledger/projectOperations.js";
+import { Engine } from "../engine/engine.js";
+import { RuleRegistry } from "../engine/fold/rules.js";
+import { FsSegmentStore } from "../engine/segments/fsSegmentStore.js";
+import { type ResolveWriterOptions, resolveWriterIdentity } from "../engine/writer.js";
 import { ProjectOperations } from "../projects/projectOperations.js";
 import { JsonStateStore } from "../state/jsonStateStore.js";
 import { VaultRegistry } from "../vaults/vaultRegistry.js";
@@ -8,20 +23,78 @@ import { VaultRegistry } from "../vaults/vaultRegistry.js";
 export type Runtime = {
   config: AgentRuntimeConfig;
   vaults: VaultRegistry;
-  projects: ProjectOperations;
-  changeSets: ChangeSetService;
+  projects: ProjectOperationsApi;
+  changeSets: ChangeSetOperations;
+  /** The event log. Absent when state is still a `state.json` file. */
+  engine?: Engine;
+  /**
+   * Release what the runtime holds open. For the event log this closes the
+   * writer's segment, which is what makes its entries visible to other
+   * machines, so every process should call it before exiting.
+   */
+  close(): Promise<void>;
 };
 
+export type CreateRuntimeOptions = {
+  /** Who is writing. Defaults to what the environment says. */
+  writer?: ResolveWriterOptions;
+};
+
+/** Every rule set the runtime folds with. */
+export function createRules(): RuleRegistry {
+  return new RuleRegistry([ledgerRules, projectRules]);
+}
+
+/** Paths inside the state directory when state is the event log. */
+export function logStatePaths(stateDir: string): {
+  log: string;
+  locks: string;
+  index: string;
+} {
+  return {
+    // The only directory meant to be shared between machines.
+    log: join(stateDir, "log"),
+    locks: join(stateDir, "locks"),
+    index: join(stateDir, "index.sqlite"),
+  };
+}
+
 /** Assemble services from normalized configuration without filesystem writes. */
-export function createRuntime(config: AgentRuntimeConfig): Runtime {
-  const stateStore = new JsonStateStore(config.state.path);
+export function createRuntime(
+  config: AgentRuntimeConfig,
+  options: CreateRuntimeOptions = {},
+): Runtime {
   const vaults = new VaultRegistry(config.vaults);
+
+  if (config.state.type === "log") {
+    const writer = resolveWriterIdentity(options.writer);
+    const paths = logStatePaths(config.state.path);
+    const engine = new Engine({
+      store: new FsSegmentStore({ root: paths.log, lockDir: paths.locks, host: writer.host }),
+      indexPath: paths.index,
+      rules: createRules(),
+      writer,
+    });
+    new LedgerNotes(engine, vaults).attach();
+
+    return {
+      config,
+      vaults,
+      projects: new LogProjectOperations(engine, vaults),
+      changeSets: new ChangeSetService(engine),
+      engine,
+      close: () => engine.close(),
+    };
+  }
+
+  const stateStore = new JsonStateStore(config.state.path);
 
   return {
     config,
     vaults,
     projects: new ProjectOperations(stateStore, vaults),
-    changeSets: new ChangeSetService(stateStore, vaults),
+    changeSets: new LegacyChangeSetOperations(new JsonChangeSetService(stateStore, vaults)),
+    close: async () => undefined,
   };
 }
 

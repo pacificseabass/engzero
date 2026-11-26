@@ -10,3 +10,8 @@ export function getDefaultConfigPath(homeDir = homedir()): string {
 export function getDefaultStatePath(homeDir = homedir()): string {
   return join(homeDir, ".local", "share", "engzero", "state.json");
 }
+
+/** Directory for the event log and its index. Sits beside the old `state.json`. */
+export function getDefaultLogStatePath(homeDir = homedir()): string {
+  return join(homeDir, ".local", "share", "engzero");
+}

@@ -144,6 +144,42 @@ describe("loadConfig", () => {
     );
   });
 
+  it("accepts the event log as a state store, with a directory for its path", async () => {
+    const homeDir = await createTempDir();
+    const configPath = join(homeDir, "config.yaml");
+
+    await writeFile(configPath, "state:\n  type: log\nvaults: []\n", "utf8");
+    expect((await loadConfig({ path: configPath, homeDir })).state).toEqual({
+      type: "log",
+      path: join(homeDir, ".local", "share", "engzero"),
+    });
+
+    await writeFile(
+      configPath,
+      'state:\n  type: log\n  path: "~/engzero-state"\nvaults: []\n',
+      "utf8",
+    );
+    expect((await loadConfig({ path: configPath, homeDir })).state).toEqual({
+      type: "log",
+      path: join(homeDir, "engzero-state"),
+    });
+  });
+
+  it("rejects a state.json path for the event log and points at the importer", async () => {
+    const homeDir = await createTempDir();
+    const configPath = join(homeDir, "config.yaml");
+
+    await writeFile(
+      configPath,
+      'state:\n  type: log\n  path: "~/.local/share/engzero/state.json"\nvaults: []\n',
+      "utf8",
+    );
+
+    await expect(loadConfig({ path: configPath, homeDir })).rejects.toThrow(
+      /must be a directory when state\.type is "log".*engzero import state-json/s,
+    );
+  });
+
   it("wraps unreadable config errors as ConfigError with cause", async () => {
     const homeDir = await createTempDir();
 

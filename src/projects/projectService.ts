@@ -9,13 +9,13 @@ import type { InitProjectInput, ProjectManifest } from "./projectTypes.js";
 
 const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
-function assertValidProjectId(projectId: string): void {
+export function assertValidProjectId(projectId: string): void {
   if (!PROJECT_ID_PATTERN.test(projectId)) {
     throw new InvalidProjectId(`Invalid project id: ${projectId}`);
   }
 }
 
-function createProjectManifest(input: InitProjectInput): ProjectManifest {
+export function buildProjectManifest(input: InitProjectInput): ProjectManifest {
   return {
     projectId: input.projectId,
     name: input.name ?? input.projectId,
@@ -39,7 +39,7 @@ export class ProjectService {
   async init(input: InitProjectInput): Promise<ProjectManifest> {
     assertValidProjectId(input.projectId);
 
-    const manifest = createProjectManifest(input);
+    const manifest = buildProjectManifest(input);
     this.assertVaultNamespaceExists(manifest.vaultNamespace);
 
     await this.stateStore.transaction(async (state) => {

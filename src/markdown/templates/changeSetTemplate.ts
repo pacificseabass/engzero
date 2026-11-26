@@ -1,15 +1,59 @@
-import type {
-  ChangeSet,
-  ChangeSetEvent,
-  DeploymentImpact,
-  ModelTraceSummary,
-  ValidationRecord,
-} from "../../changeSets/changeSetTypes.js";
 import type { MemoryUpdateRef } from "../../memory/memoryTypes.js";
 import { renderFrontMatter } from "../frontmatter.js";
 import { wikiLink } from "../links.js";
 
-export function renderChangeSetTemplate(changeSet: ChangeSet): string {
+type RenderableEvent = {
+  timestamp: string;
+  type: string;
+  message: string;
+};
+
+type RenderableValidation = {
+  kind: string;
+  status: string;
+  summary: string;
+  command?: string;
+};
+
+type RenderableDeploymentImpact = {
+  hasDeploymentImpact: boolean;
+  environments?: string[];
+  summary?: string;
+};
+
+type RenderableModelTrace = {
+  mode?: string;
+  models?: Array<{ provider: string; model: string; role: string }>;
+  summary?: string;
+};
+
+/**
+ * What the note needs from a change set. Kinds and statuses are open strings,
+ * so both the `state.json` change set and the one folded from the log fit.
+ */
+export type RenderableChangeSet = {
+  id: string;
+  projectId: string;
+  title: string;
+  goal: string;
+  source: string;
+  status: string;
+  riskLevel: string;
+  createdAt: string;
+  updatedAt: string;
+  closedAt?: string;
+  plan: string[];
+  filesChanged: string[];
+  testsRun: RenderableValidation[];
+  events: RenderableEvent[];
+  reviewSummary?: string;
+  deploymentImpact?: RenderableDeploymentImpact;
+  rollbackNotes?: string;
+  memoryUpdates: MemoryUpdateRef[];
+  modelTrace?: RenderableModelTrace;
+};
+
+export function renderChangeSetTemplate(changeSet: RenderableChangeSet): string {
   const frontMatter = renderFrontMatter({
     type: "change-set",
     status: changeSet.status,
@@ -90,18 +134,18 @@ function list(items: string[], emptyMessage: string): string[] {
   return items.map((item) => `- ${item}`);
 }
 
-function formatEvent(event: ChangeSetEvent): string {
+function formatEvent(event: RenderableEvent): string {
   return `${event.timestamp} [${event.type}] ${event.message}`;
 }
 
-function formatValidation(validation: ValidationRecord): string {
+function formatValidation(validation: RenderableValidation): string {
   const command =
     validation.command === undefined ? "" : ` (\`${validation.command}\`)`;
 
   return `${validation.status} ${validation.kind} — ${validation.summary}${command}`;
 }
 
-function formatDeploymentImpact(impact: DeploymentImpact | undefined): string[] {
+function formatDeploymentImpact(impact: RenderableDeploymentImpact | undefined): string[] {
   if (impact === undefined) {
     return ["_Not assessed._"];
   }
@@ -125,7 +169,7 @@ function formatMemoryUpdate(ref: MemoryUpdateRef): string {
   return `${ref.type}: ${ref.summary} (${wikiLink(ref.obsidianPath)})`;
 }
 
-function formatModelTrace(trace: ModelTraceSummary | undefined): string[] {
+function formatModelTrace(trace: RenderableModelTrace | undefined): string[] {
   if (trace === undefined) {
     return ["_None recorded._"];
   }
