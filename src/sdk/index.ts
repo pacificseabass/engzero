@@ -77,7 +77,8 @@ export type Engzero = {
   /**
    * Be called when entries under `prefix` are applied, whether they were
    * written here, by another process, or arrived by sync. Returns a function
-   * that unsubscribes.
+   * that unsubscribes. A handler may read from this handle. An emit waits
+   * for async handlers and propagates their failures after the entry is stored.
    */
   subscribe(filter: { prefix?: string }, handler: (event: SubscriptionEvent) => void): () => void;
   /**
@@ -203,7 +204,7 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
       const stop = engine().onChange((change) => {
         const entries = change.entries.filter((entry) => entry.target.startsWith(prefix));
         if (entries.length > 0) {
-          handler({ source: change.source, entries });
+          return handler({ source: change.source, entries });
         }
       });
       const unsubscribe = () => {

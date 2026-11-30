@@ -203,6 +203,19 @@ describe("openEngzero", () => {
     await expect(ez.revert("0".repeat(20))).rejects.toThrow("Entry not found");
   });
 
+  it("waits for async subscribers and reports their failures", async () => {
+    const { ez } = await fixture();
+    const stop = ez.subscribe({ prefix: "notes/" }, async () => {
+      throw new Error("subscriber failed");
+    });
+    try {
+      await expect(ez.emit({ target: "notes/a", kind: "note" })).rejects.toThrow("subscriber failed");
+      expect((await ez.history("notes/a")).entries).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
   it("notifies subscribers of its own writes under the prefix only", async () => {
     const { ez } = await fixture();
     const created = await changeSet(ez);
