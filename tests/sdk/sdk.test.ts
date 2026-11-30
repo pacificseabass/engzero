@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 
 import { type Engzero, type SubscriptionEvent, openEngzero } from "../../src/sdk/index.js";
@@ -213,6 +213,19 @@ describe("openEngzero", () => {
       expect((await ez.history("notes/a")).entries).toHaveLength(1);
     } finally {
       stop();
+    }
+  });
+
+  it("keeps an explicit watcher alive until stopped", async () => {
+    const { ez } = await fixture();
+    const schedule = vi.spyOn(globalThis, "setInterval");
+    const stop = ez.watch();
+    try {
+      const timer = schedule.mock.results.at(-1)?.value;
+      expect(timer.hasRef()).toBe(true);
+    } finally {
+      await stop();
+      schedule.mockRestore();
     }
   });
 

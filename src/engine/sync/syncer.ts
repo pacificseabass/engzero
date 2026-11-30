@@ -3,6 +3,8 @@ import { type FSWatcher, watch } from "node:fs";
 import type { Engine, SyncResult } from "../engine.js";
 
 export type SyncerOptions = {
+  /** An explicit watch keeps the process alive until stopped. */
+  keepAlive?: boolean;
   /** How often to look, whether or not anything was seen to change. */
   intervalMs?: number;
   /** Directory to watch so a change is picked up before the next interval. */
@@ -54,7 +56,9 @@ export class Syncer {
       return;
     }
     this.timer = setInterval(() => void this.pass(), this.intervalMs);
-    this.timer.unref();
+    if (!this.options.keepAlive) {
+      this.timer.unref();
+    }
 
     if (this.options.watchDir !== undefined) {
       try {

@@ -262,6 +262,7 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
     watch: (watchOptions = {}) => {
       const syncer = new Syncer(engine(), {
         ...watchOptions,
+        keepAlive: true,
         watchDir: logStatePaths(runtime.config.state.path).log,
       });
       watchers.add(syncer);
