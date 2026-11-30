@@ -105,7 +105,7 @@ export function queryEntries(projection: Projection, query: EntryQuery): EntryPa
     add("e.scope = ?", query.scope);
   }
   if (query.prefix !== undefined && query.prefix.length > 0) {
-    add("e.target >= ? AND e.target < ?", query.prefix, upperBound(query.prefix));
+    add(prefixRange("e.target"), query.prefix, query.prefix);
   }
   addList(add, "e.kind IN", query.kinds);
   addList(add, "e.kind NOT IN", query.excludeKinds);
@@ -224,9 +224,9 @@ export function countEntries(
   if (filter.prefix !== undefined) {
     return count(
       projection,
-      "SELECT COUNT(*) AS n FROM entries WHERE target >= ? AND target < ?",
+      "SELECT COUNT(*) AS n FROM entries WHERE " + prefixRange("target"),
       filter.prefix,
-      upperBound(filter.prefix),
+      filter.prefix,
     );
   }
 
@@ -240,9 +240,9 @@ export function listDocs<T = unknown>(
 ): Array<{ key: string; value: T }> {
   return projection
     .all<{ key: string; value: string }>(
-      "SELECT key, value FROM docs WHERE key >= ? AND key < ? ORDER BY key",
+      "SELECT key, value FROM docs WHERE " + prefixRange("key") + " ORDER BY key",
       prefix,
-      upperBound(prefix),
+      prefix,
     )
     .map((row) => ({ key: row.key, value: JSON.parse(row.value) as T }));
 }
@@ -258,8 +258,8 @@ export function listConflicts(
     params.push(filter.entryId);
   }
   if (filter.prefix !== undefined) {
-    where.push("target >= ? AND target < ?");
-    params.push(filter.prefix, upperBound(filter.prefix));
+    where.push(prefixRange("target"));
+    params.push(filter.prefix, filter.prefix);
   }
   if (filter.openOnly === true) {
     where.push("resolved_by IS NULL");
@@ -362,9 +362,9 @@ function addList(
   }
 }
 
-/** Smallest string greater than every string that starts with `prefix`. */
-function upperBound(prefix: string): string {
-  return `${prefix}\u{10ffff}`;
+/** SQLite BINARY compares UTF-8 bytes. FF sorts above every valid suffix. */
+function prefixRange(column: "e.target" | "target" | "key"): string {
+  return `${column} >= ? AND ${column} < (? || X'FF')`;
 }
 
 function count(projection: Projection, sql: string, ...params: SqlValue[]): number {

@@ -541,6 +541,20 @@ describe("projection queries", () => {
     ).toEqual(["a6", "b1", "b2"]);
   });
 
+  it("includes every Unicode suffix in a prefix range", () => {
+    const prefix = "reg/";
+    const target = prefix + String.fromCodePoint(0x10ffff) + "/leaf";
+    const first = makeEntry({ writer: A, seq: 1, clock: 1, target });
+    const second = makeEntry({ writer: B, seq: 1, clock: 1, target });
+    const projection = memory();
+    projection.rebuild([first, second], null);
+
+    expect(queryEntries(projection, { prefix, limit: 5 }).entries).toHaveLength(2);
+    expect(countEntries(projection, { prefix })).toBe(2);
+    expect(listDocs(projection, prefix).map((row) => row.key)).toContain(target);
+    expect(listConflicts(projection, { prefix })).toHaveLength(1);
+  });
+
   it("rejects a missing since-entry anchor", () => {
     const { projection } = seeded();
     expect(() => queryEntries(projection, { sinceEntry: "missing", limit: 5 }))
