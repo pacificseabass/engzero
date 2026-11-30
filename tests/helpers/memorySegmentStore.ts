@@ -17,6 +17,7 @@ export class MemorySegmentStore implements WritableSegmentStore {
   private readonly segments = new Map<WriterId, Map<number, Entry[]>>();
   private readonly snapshots = new Map<string, Snapshot>();
   private readonly lastSeq = new Map<WriterId, number>();
+  private readonly writerClocks = new Map<WriterId, number>();
   private readonly ids = new Map<WriterId, Map<string, Entry>>();
   private readonly stamps = new Map<WriterId, number>();
 
@@ -110,7 +111,7 @@ export class MemorySegmentStore implements WritableSegmentStore {
   async append(
     writer: WriterId,
     id: string,
-    make: (seq: number) => Entry,
+    make: (seq: number, writerClock: number) => Entry,
   ): Promise<AppendResult> {
     const known = this.ids.get(writer) ?? new Map<string, Entry>();
     this.ids.set(writer, known);
@@ -119,7 +120,9 @@ export class MemorySegmentStore implements WritableSegmentStore {
       return { entry: structuredClone(existing), duplicate: true };
     }
 
-    const entry = structuredClone(make((this.lastSeq.get(writer) ?? 0) + 1));
+    const writerClock = this.writerClocks.get(writer) ?? 0;
+    const entry = structuredClone(make((this.lastSeq.get(writer) ?? 0) + 1, writerClock));
+    this.writerClocks.set(writer, Math.max(writerClock, entry.clock));
     this.lastSeq.set(writer, entry.seq);
     known.set(entry.id, entry);
     await this.write(writer, entry.seq, [entry]);

@@ -73,7 +73,7 @@ export interface WritableSegmentStore extends SegmentStore {
    * a writer are serialized; appends by different writers never wait on each
    * other.
    */
-  append(writer: WriterId, id: string, make: (seq: number) => Entry): Promise<AppendResult>;
+  append(writer: WriterId, id: string, make: (seq: number, writerClock: number) => Entry): Promise<AppendResult>;
   /** Close the writer's open segment so other machines can read it. */
   closeWriter(writer: WriterId): Promise<void>;
   /** Flush and close everything this process has open. */

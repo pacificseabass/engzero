@@ -365,6 +365,15 @@ describe("Log", () => {
     expect(replay).toEqual({ entry: first.entry, duplicate: true });
   });
 
+  it("raises a stale draft clock under the shared writer lock", async () => {
+    const { store, create } = await fixture();
+    const first = new Log(store, A);
+    const other = new Log(create(), A);
+    await first.append(draft("current", 50));
+    const { entry } = await other.append(draft("stale", 2));
+    expect(entry).toMatchObject({ seq: 2, clock: 51 });
+  });
+
   it("reads every writer, optionally above a per-writer seq", async () => {
     const { store } = await fixture();
     const other = `sim:b@${HOST}`;

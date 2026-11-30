@@ -75,6 +75,7 @@ type WriterState = {
   writer: WriterId;
   dir: string;
   lastSeq: number;
+  writerClock: number;
   /** Every entry this writer has on disk, for the idempotency check. */
   ids: Map<string, Entry>;
   /** Bytes already read per segment, keyed by seqStart. */
@@ -267,7 +268,7 @@ export class FsSegmentStore implements WritableSegmentStore {
     await unlinkIfExists(join(this.root, SNAPSHOT_DIR, snapshotName(ref)));
   }
 
-  append(writer: WriterId, id: string, make: (seq: number) => Entry): Promise<AppendResult> {
+  append(writer: WriterId, id: string, make: (seq: number, writerClock: number) => Entry): Promise<AppendResult> {
     const state = this.stateFor(writer);
 
     return this.serialize(state, async () => {
@@ -280,7 +281,7 @@ export class FsSegmentStore implements WritableSegmentStore {
           return { entry: existing, duplicate: true };
         }
 
-        const entry = make(state.lastSeq + 1);
+        const entry = make(state.lastSeq + 1, state.writerClock);
         const line = Buffer.from(toLine(entry), "utf8");
         const segment = await this.segmentForAppend(state, entry.seq, line.byteLength);
         await segment.handle.appendFile(line);
@@ -288,6 +289,7 @@ export class FsSegmentStore implements WritableSegmentStore {
         segment.bytes += line.byteLength;
         state.scanned.set(segment.seqStart, segment.bytes);
         state.lastSeq = entry.seq;
+        state.writerClock = Math.max(state.writerClock, entry.clock);
         state.ids.set(entry.id, entry);
         this.scheduleFlush(state);
         this.scheduleIdleClose(state);
@@ -375,6 +377,7 @@ export class FsSegmentStore implements WritableSegmentStore {
         writer,
         dir: this.writerDir(writer),
         lastSeq: 0,
+        writerClock: 0,
         ids: new Map(),
         scanned: new Map(),
         sealed: new Set(),
@@ -441,6 +444,7 @@ export class FsSegmentStore implements WritableSegmentStore {
         for (const entry of read.entries) {
           state.ids.set(entry.id, entry);
           state.lastSeq = Math.max(state.lastSeq, entry.seq);
+          state.writerClock = Math.max(state.writerClock, entry.clock);
         }
         state.scanned.set(file.seqStart, read.nextOffset);
         if (state.open?.seqStart === file.seqStart) {

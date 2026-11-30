@@ -23,8 +23,9 @@ export class Log {
   append(draft: EntryDraft): Promise<AppendResult> {
     const id = deriveEntryId(this.writer, draft.idemKey);
 
-    return this.store.append(this.writer, id, (seq) => parseEntry({
+    return this.store.append(this.writer, id, (seq, writerClock) => parseEntry({
       ...draft,
+      clock: Math.max(draft.clock, writerClock + 1),
       id,
       writer: this.writer,
       seq,
