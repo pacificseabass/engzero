@@ -196,6 +196,15 @@ describe("importStateJson", () => {
     expect(await engine.count()).toBe(entries);
   });
 
+  it("writes nothing when another host already imported the same file", async () => {
+    const { state, importFrom, engine } = await setup();
+    await importFrom(state, "alpha");
+    const before = await engine.count();
+    const report = await importFrom(state, "beta");
+    expect(report.written.entries).toBe(0);
+    expect(await engine.count()).toBe(before);
+  });
+
   it("extracts lessons as proposed memory entries that point at their event", async () => {
     const { state, ids, importFrom, engine } = await setup();
     const report = await importFrom(state, "alpha");

@@ -112,6 +112,20 @@ export async function importStateJson(
     changeSetIds: changeSets.map((changeSet) => changeSet.id),
   };
 
+  // A completed import may have been published by another machine. Only
+  // trust its completion record once that writer's prefix has arrived.
+  const sourceDigest = sha256Hex(options.sourceText);
+  const completed = await engine.select(
+    "SELECT 1 FROM entries e WHERE e.target = ? AND e.kind = ? AND e.client = ? " +
+      "AND e.idem_key = ? AND e.seq = (SELECT COUNT(*) FROM entries p " +
+      "WHERE p.writer = e.writer AND p.seq <= e.seq) LIMIT 1",
+    IMPORT_TARGET, IMPORT_KIND, IMPORT_CLIENT, `import:${sourceDigest}`,
+  );
+  if (completed.length > 0) {
+    report.mismatches = (await verifyStateJson(engine, state)).mismatches;
+    return report;
+  }
+
   const emit: Emit = async (input) => {
     const result = await engine.emit(input);
     if (!result.duplicate) {
@@ -148,7 +162,7 @@ export async function importStateJson(
   const record: ImportRecord = {
     host: options.host,
     sourcePath: options.sourcePath,
-    sourceDigest: sha256Hex(options.sourceText),
+    sourceDigest,
     counts: report.source,
   };
   await emit({
