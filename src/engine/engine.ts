@@ -417,11 +417,20 @@ export class Engine {
   rebuild(): Promise<void> {
     return this.serialize(async () => {
       const opening = this.ready === null;
+      if (!opening) {
+        await this.ready;
+      }
       this.projection.open();
-      this.ready = Promise.resolve();
-      await this.refold();
-      if (opening) {
-        this.markSeen();
+      this.ready = this.refold().then(() => {
+        if (opening) {
+          this.markSeen();
+        }
+      });
+      try {
+        await this.ready;
+      } catch (error) {
+        this.ready = null;
+        throw error;
       }
     });
   }

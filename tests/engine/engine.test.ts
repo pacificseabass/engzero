@@ -356,6 +356,26 @@ describe("Engine across processes", () => {
     }).toEqual(before);
   });
 
+  it("waits for the first explicit rebuild before serving concurrent reads", async () => {
+    const { engine, open } = await fixture();
+    const remote = open({ host: "beta" }, "remote").engine;
+    await remote.emit({ target: EVENTS, kind: "note" });
+    await remote.close();
+
+    let count: Promise<number> | undefined;
+    const read = FsSegmentStore.prototype.read;
+    const spy = vi.spyOn(FsSegmentStore.prototype, "read").mockImplementationOnce(function (this: FsSegmentStore, ...args) {
+      count = engine.count();
+      return read.apply(this, args);
+    });
+    try {
+      await engine.rebuild();
+      expect(await count).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("rebuilds on demand", async () => {
     const { engine } = await fixture();
     await engine.emit({ target: EVENTS, kind: "note" });
