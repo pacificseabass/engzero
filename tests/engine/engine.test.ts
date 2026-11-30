@@ -36,6 +36,17 @@ describe("Engine.emit", () => {
     await expect(readdir(stateDir)).resolves.toContain("index.sqlite");
   });
 
+  it("rejects unreadable entries before they consume a sequence number", async () => {
+    const { engine } = await fixture();
+    for (const fields of [{ idemKey: "" }, { cause: { branch: [] as unknown as string } }]) {
+      await expect(engine.emit({ kind: "note", target: EVENTS, ...fields })).rejects.toThrow();
+    }
+    const next = await engine.emit({ kind: "note", target: EVENTS });
+    expect(next.entry.seq).toBe(1);
+    await engine.rebuild();
+    expect(await engine.count()).toBe(1);
+  });
+
   it("assigns writer, seq, clock, base and parents", async () => {
     const { engine } = await fixture();
 

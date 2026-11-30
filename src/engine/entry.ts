@@ -145,6 +145,14 @@ export function parseEntry(value: unknown): Entry {
   if (!isRecord(cause)) {
     throw new InvalidEntryError('Entry field "cause" must be an object.');
   }
+  for (const field of [
+    "actionTs", "cwd", "branch", "sha", "worktree", "pr", "ticket",
+    "toolCall", "promptRef", "model", "via",
+  ] as const) {
+    if (cause[field] !== undefined && typeof cause[field] !== "string") {
+      throw new InvalidEntryError(`Entry cause field "${field}" must be a string.`);
+    }
+  }
   if (!isRecord(body)) {
     throw new InvalidEntryError('Entry field "body" must be an object.');
   }

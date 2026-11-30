@@ -1,4 +1,4 @@
-import { type Entry, type WriterId, deriveEntryId } from "./entry.js";
+import { type Entry, type WriterId, deriveEntryId, parseEntry } from "./entry.js";
 import type { AppendResult, WritableSegmentStore } from "./segments/segmentStore.js";
 
 /** Everything about an entry except what the log assigns: its id and seq. */
@@ -23,7 +23,7 @@ export class Log {
   append(draft: EntryDraft): Promise<AppendResult> {
     const id = deriveEntryId(this.writer, draft.idemKey);
 
-    return this.store.append(this.writer, id, (seq) => ({
+    return this.store.append(this.writer, id, (seq) => parseEntry({
       ...draft,
       id,
       writer: this.writer,
