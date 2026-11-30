@@ -49,8 +49,7 @@ export class LeaseService {
   private readonly now: () => Date;
   private readonly heartbeatMs: number;
   private readonly ttlMs: number;
-  private readonly held = new Set<string>();
-  private timer: NodeJS.Timeout | null = null;
+  private readonly timers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly engine: Engine,
@@ -72,12 +71,7 @@ export class LeaseService {
       tier: "session",
       body: { ttlMs: options.ttlMs ?? this.ttlMs },
     });
-    const outcome = await this.outcome(resource, result);
-    if (outcome.held) {
-      this.track(resource);
-    }
-
-    return outcome;
+    return this.outcome(resource, result, true);
   }
 
   /** Renew a lease this session holds. */
@@ -115,9 +109,11 @@ export class LeaseService {
       tier: "session",
       body: { to },
     });
-    this.untrack(resource);
-
-    return this.outcome(resource, result);
+    const outcome = await this.outcome(resource, result);
+    if (!outcome.held) {
+      this.untrack(resource);
+    }
+    return outcome;
   }
 
   async get(resource: string): Promise<LeaseState | null> {
@@ -144,16 +140,18 @@ export class LeaseService {
 
   /** Stop renewing. Leases this session holds then run out at their TTL. */
   stop(): void {
-    if (this.timer !== null) {
-      clearInterval(this.timer);
-      this.timer = null;
+    for (const timer of this.timers.values()) {
+      clearInterval(timer);
     }
-    this.held.clear();
+    this.timers.clear();
   }
 
-  private async outcome(resource: string, result: EmitResult): Promise<LeaseOutcome> {
+  private async outcome(resource: string, result: EmitResult, trackClaim = false): Promise<LeaseOutcome> {
     const lease = await this.get(resource);
     const holder = holderAt(lease ?? undefined, result.entry.ts);
+    if (trackClaim && lease !== null && holder === this.engine.writer) {
+      this.track(resource, lease.ttlMs);
+    }
 
     return {
       held: holder === this.engine.writer,
@@ -164,25 +162,35 @@ export class LeaseService {
     };
   }
 
-  private track(resource: string): void {
-    this.held.add(resource);
-    if (this.timer !== null || this.heartbeatMs <= 0) {
+  private track(resource: string, ttlMs: number): void {
+    this.untrack(resource);
+    if (this.heartbeatMs <= 0) {
       return;
     }
-    this.timer = setInterval(() => {
-      for (const held of [...this.held]) {
-        void this.heartbeat(held).catch(() => undefined);
+    const delay = Math.max(1, Math.min(this.heartbeatMs, Math.floor(ttlMs / 2)));
+    let pending = false;
+    const timer = setInterval(async () => {
+      if (pending) {
+        return;
       }
-    }, this.heartbeatMs);
-    // A process that has nothing left to do should still be able to exit.
-    this.timer.unref();
+      pending = true;
+      try {
+        await this.heartbeat(resource);
+      } catch {
+        // Retry on the next interval if the store was unavailable.
+      } finally {
+        pending = false;
+      }
+    }, delay);
+    timer.unref();
+    this.timers.set(resource, timer);
   }
 
   private untrack(resource: string): void {
-    this.held.delete(resource);
-    if (this.held.size === 0 && this.timer !== null) {
-      clearInterval(this.timer);
-      this.timer = null;
+    const timer = this.timers.get(resource);
+    if (timer !== undefined) {
+      clearInterval(timer);
+      this.timers.delete(resource);
     }
   }
 }

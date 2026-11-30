@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LeaseService } from "../../../src/consumers/lease/leaseService.js";
 import { createRuntime } from "../../../src/runtime/createRuntime.js";
@@ -132,6 +132,24 @@ describe("LeaseService", () => {
       ["heartbeat", "ephemeral"],
       ["release", "session"],
     ]);
+  });
+
+  it("renews a short lease before its TTL, including after a refused transfer", async () => {
+    const { engine } = await fixture();
+    const leases = new LeaseService(engine, { heartbeatMs: 60_000 });
+    const schedule = vi.spyOn(globalThis, "setInterval");
+    const cancel = vi.spyOn(globalThis, "clearInterval");
+    try {
+      await leases.claim("pr/1", { ttlMs: 20_000 });
+      expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 10_000);
+      const timer = schedule.mock.results.at(-1)?.value;
+      expect(await leases.transfer("pr/1", "")).toMatchObject({ held: true, flags: ["invalid-transfer"] });
+      expect(cancel).not.toHaveBeenCalledWith(timer);
+    } finally {
+      leases.stop();
+      schedule.mockRestore();
+      cancel.mockRestore();
+    }
   });
 
   it("renews held leases on a timer until they are released", async () => {
