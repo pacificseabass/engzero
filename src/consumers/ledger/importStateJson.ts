@@ -643,6 +643,7 @@ export async function verifyStateJson(
         events.set(event.id, remaining - 1);
       }
     }
+    result.validations.source += changeSet.testsRun.length;
     result.validations.found += changeSet.testsRun.filter((validation) =>
       validations.has(validation.id),
     ).length;

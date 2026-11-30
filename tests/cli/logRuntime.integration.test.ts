@@ -321,10 +321,11 @@ describe("reading the event log from the CLI", () => {
     tempDirs.push(vaultDir);
     const source = join(rootPath, "old-state.json");
     await writeFile(source, JSON.stringify(state));
-    await run(["import", "state-json", source]);
+    const imported = await run(["import", "state-json", source]);
+    expect(imported.code, imported.stdout + imported.stderr).toBe(0);
 
     const report = await run(["doctor", "--state-json", source]);
-    expect(report.code).toBe(0);
+    expect(report.code, report.stdout + report.stderr).toBe(0);
     expect(report.stdout).toContain(`State: log at ${statePath}\n`);
     expect(report.stdout).toContain("  writer: cli:tester@alpha\n");
     expect(report.stdout).toMatch(/ {2}flagged entries: \d+ \(.*off-lifecycle 2.*\)\n/);

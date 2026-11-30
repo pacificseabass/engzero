@@ -302,6 +302,7 @@ describe("importStateJson", () => {
   it("fails verification when one occurrence of an event id is missing", async () => {
     const { state, ids, importFrom, engine } = await setup();
     await importFrom(state, "alpha");
+    expect((await verifyStateJson(engine, state)).ok).toBe(true);
     const busy = state.changeSets[ids.busy]!;
     busy.events.push({ ...busy.events[0]!, message: "A second occurrence" });
     const result = await verifyStateJson(engine, state);
