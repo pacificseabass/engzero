@@ -276,6 +276,13 @@ describe("JSON on stdin", () => {
     });
   });
 
+  it.each([
+    { private: "true" }, { tier: 42 }, { parents: [null] }, { base: 3 },
+    { idemKey: "" }, { idemKey: 4 }, { cause: [] },
+  ])("rejects malformed optional write fields %j", (fields) => {
+    expect(() => toEmitInput({ kind: "note", target: "notes/a", ...fields })).toThrow();
+  });
+
   it("checks only what the engine needs of an entry given on stdin", () => {
     expect(
       toEmitInput({

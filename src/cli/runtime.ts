@@ -77,6 +77,16 @@ export function cliWriteOptions(
   fields: StdinWriteFields,
   options: { jsonStdin?: boolean },
 ): CliWriteOptions {
+  if (fields.private !== undefined && typeof fields.private !== "boolean") {
+    throw new RuntimeError('"private" must be a boolean.', "invalid-json-stdin");
+  }
+  if (fields.idemKey !== undefined && (typeof fields.idemKey !== "string" || !fields.idemKey)) {
+    throw new RuntimeError('"idemKey" must be a non-empty string.', "invalid-json-stdin");
+  }
+  if (fields.cause !== undefined &&
+      (typeof fields.cause !== "object" || fields.cause === null || Array.isArray(fields.cause))) {
+    throw new RuntimeError('"cause" must be an object.', "invalid-json-stdin");
+  }
   const given =
     typeof fields.cause === "object" && fields.cause !== null ? (fields.cause as Cause) : {};
 

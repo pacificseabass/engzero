@@ -2,10 +2,10 @@ import { type Command } from "commander";
 
 import { changeSetKey } from "../../consumers/ledger/ledgerTypes.js";
 import type { EmitInput } from "../../engine/engine.js";
-import type { Cause, EntryBody, Tier } from "../../engine/entry.js";
+import type { EntryBody, Tier } from "../../engine/entry.js";
 import type { EntryPage, EntryQuery, ProjectedEntry } from "../../engine/projection/queries.js";
 import { RuntimeError } from "../../util/errors.js";
-import { readJsonStdin, withEngzero } from "../runtime.js";
+import { cliWriteOptions, readJsonStdin, withEngzero } from "../runtime.js";
 
 type LogQueryOptions = {
   prefix?: string;
@@ -128,29 +128,29 @@ export function toEmitInput(fields: Record<string, unknown>): EmitInput {
   const input: EmitInput = {
     target: text("target"),
     kind: text("kind"),
-    cause: { ...(object("cause") as Cause | undefined), via: "cli-stdin" },
+    ...cliWriteOptions(fields, { jsonStdin: true }),
   };
   const body = object("body");
   if (body !== undefined) {
     input.body = body as EntryBody;
   }
-  if (fields.base === null || typeof fields.base === "string") {
+  if (fields.base !== undefined) {
+    if (fields.base !== null && typeof fields.base !== "string") {
+      throw new RuntimeError('"base" must be an entry id or null.', "invalid-json-stdin");
+    }
     input.base = fields.base;
   }
-  if (Array.isArray(fields.parents) && fields.parents.every((id) => typeof id === "string")) {
+  if (fields.parents !== undefined) {
+    if (!Array.isArray(fields.parents) || !fields.parents.every((id) => typeof id === "string")) {
+      throw new RuntimeError('"parents" must be an array of entry ids.', "invalid-json-stdin");
+    }
     input.parents = fields.parents as string[];
   }
-  if (typeof fields.tier === "string") {
-    if (!TIERS.includes(fields.tier)) {
+  if (fields.tier !== undefined) {
+    if (typeof fields.tier !== "string" || !TIERS.includes(fields.tier)) {
       throw new RuntimeError(`"tier" must be one of: ${TIERS.join(", ")}.`, "invalid-json-stdin");
     }
     input.tier = fields.tier as Tier;
-  }
-  if (typeof fields.private === "boolean") {
-    input.private = fields.private;
-  }
-  if (typeof fields.idemKey === "string") {
-    input.idemKey = fields.idemKey;
   }
 
   return input;
