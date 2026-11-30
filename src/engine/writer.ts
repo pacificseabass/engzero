@@ -19,6 +19,7 @@ export type ResolveWriterOptions = {
 };
 
 const CAUSE_TIMEOUT_MS = 200;
+const WRITER_ID = /^[A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)+@[A-Za-z0-9._-]+$/;
 const SAFE_COMPONENT = /[^A-Za-z0-9._-]+/g;
 
 /**
@@ -85,13 +86,16 @@ export function parseWriterId(writer: WriterId): WriterIdentity | null {
  * which no identity component can contain.
  */
 export function writerDirName(writer: WriterId): string {
+  if (!WRITER_ID.test(writer)) {
+    throw new Error("Invalid writer id for segment directory.");
+  }
   return writer.replaceAll(":", "~");
 }
 
 export function writerFromDirName(name: string): WriterId | null {
   const writer = name.replaceAll("~", ":");
 
-  return parseWriterId(writer) === null ? null : writer;
+  return !name.includes(":") && WRITER_ID.test(writer) ? writer : null;
 }
 
 const causeCache = new Map<string, Promise<Cause>>();

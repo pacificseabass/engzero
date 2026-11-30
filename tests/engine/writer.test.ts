@@ -106,6 +106,9 @@ describe("writer identity", () => {
     expect(writerDirName(writer)).toBe("daemon~sync~s1@tlaloc");
     expect(writerFromDirName(writerDirName(writer))).toBe(writer);
     expect(writerFromDirName("__snapshot__")).toBeNull();
+    expect(() => writerDirName("client:sub/session@host")).toThrow();
+    expect(() => writerDirName("client:sub~session@host")).toThrow();
+    expect(writerFromDirName("client:session@host")).toBeNull();
   });
 });
 
