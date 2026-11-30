@@ -118,6 +118,15 @@ describe("FsSegmentStore rotation", () => {
     }
   });
 
+  it("accounts for bytes appended by a second process before rotating", async () => {
+    const { store, create } = await fixture({ maxSegmentBytes: 1024 * 1024 });
+    const other = create();
+    await append(store, "first");
+    await append(other, "large", A, { text: "x".repeat(700_000) });
+    await append(store, "next", A, { text: "y".repeat(400_000) });
+    expect((await store.listSegments(A)).map((ref) => ref.seqStart)).toEqual([1, 3]);
+  });
+
   it("writes an entry larger than the limit instead of refusing it", async () => {
     const { store } = await fixture({ maxSegmentBytes: 200 });
     await append(store, "big", A, { text: "x".repeat(5000) });

@@ -439,6 +439,9 @@ export class FsSegmentStore implements WritableSegmentStore {
           state.lastSeq = Math.max(state.lastSeq, entry.seq);
         }
         state.scanned.set(file.seqStart, read.nextOffset);
+        if (state.open?.seqStart === file.seqStart) {
+          state.open.bytes = read.nextOffset;
+        }
 
         if (file.open && read.nextOffset < buffer.byteLength) {
           // A write was cut short by a crash. Drop the partial line so the
