@@ -2,7 +2,7 @@ import { getChangeSetNotePath } from "../../changeSets/changeSetRenderer.js";
 import { classifyRisk } from "../../changeSets/riskClassifier.js";
 import type { EmitInput, Engine } from "../../engine/engine.js";
 import type { ProjectManifest } from "../../projects/projectTypes.js";
-import { ChangeSetNotFoundError, ProjectNotFoundError } from "../../util/errors.js";
+import { ChangeSetNotFoundError, ProjectNotFoundError, RuntimeError } from "../../util/errors.js";
 import { createChangeSetId } from "../../util/ids.js";
 import { loadChangeSet, loadEvents } from "./changeSetView.js";
 import {
@@ -12,6 +12,7 @@ import {
   type LedgerLeaf,
   changeSetKey,
   ledgerTarget,
+  parseLedgerTarget,
   projectTarget,
 } from "./ledgerTypes.js";
 import type {
@@ -48,7 +49,7 @@ export class ChangeSetService implements ChangeSetOperations {
     const id = createChangeSetId(now);
     const title = input.title ?? input.goal;
 
-    await this.engine.emit({
+    const { entry } = await this.engine.emit({
       target: ledgerTarget(id, "meta"),
       kind: "created",
       body: {
@@ -65,7 +66,11 @@ export class ChangeSetService implements ChangeSetOperations {
       ...writeOptions(options),
     });
 
-    return this.require(id);
+    const created = parseLedgerTarget(entry.target);
+    if (entry.kind !== "created" || created?.leaf !== "meta") {
+      throw new RuntimeError("Idempotency key already used for another operation.", "idem-key-in-use");
+    }
+    return this.require(created.changeSetId);
   }
 
   get(id: string, options: ShowOptions = {}): Promise<ChangeSet | null> {

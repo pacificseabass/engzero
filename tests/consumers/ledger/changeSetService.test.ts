@@ -46,6 +46,14 @@ async function createFixture(capabilities?: VaultCapability[]): Promise<Fixture>
 }
 
 describe("ChangeSetService.create (event log)", () => {
+  it("returns the original change set on a create retry", async () => {
+    const { changeSets } = await createFixture();
+    const input = { projectId: "agent-runtime", goal: "Retry me", source: "cli" };
+    const first = await changeSets.create(input, { idemKey: "create-1" });
+    expect(await changeSets.create(input, { idemKey: "create-1" })).toEqual(first);
+    expect(await changeSets.list()).toHaveLength(1);
+  });
+
   it("creates a change set and writes its vault note", async () => {
     const { vault, changeSets: service } = await createFixture();
 
