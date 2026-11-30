@@ -173,8 +173,14 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
   const subscribers = new Set<() => void>();
   const watchers = new Set<Syncer>();
   let poller: Syncer | null = null;
+  const stopWatcher = async (watcher: Syncer) => {
+    await watcher.stop();
+    watchers.delete(watcher);
+  };
   const stopPolling = () => {
-    void poller?.stop();
+    if (poller !== null) {
+      void stopWatcher(poller);
+    }
     poller = null;
   };
 
@@ -220,6 +226,7 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
       // are looked for on a timer while anyone is listening.
       if (poller === null) {
         poller = new Syncer(engine(), { intervalMs: pollMs, idleCloseMs: 0 });
+        watchers.add(poller);
         poller.start();
       }
 
@@ -268,10 +275,7 @@ export function wrapRuntime(runtime: Runtime, pollMs = DEFAULT_POLL_MS): Engzero
       watchers.add(syncer);
       syncer.start();
 
-      return async () => {
-        watchers.delete(syncer);
-        await syncer.stop();
-      };
+      return () => stopWatcher(syncer);
     },
     rebuildIndex: async () => {
       await engine().rebuild();

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 
+import { Engine } from "../../src/engine/engine.js";
 import { type Engzero, type SubscriptionEvent, openEngzero } from "../../src/sdk/index.js";
 import { ConfigError, RuntimeError } from "../../src/util/errors.js";
 
@@ -213,6 +214,32 @@ describe("openEngzero", () => {
       expect((await ez.history("notes/a")).entries).toHaveLength(1);
     } finally {
       stop();
+    }
+  });
+
+  it("drains an unsubscribed polling pass before closing its engine", async () => {
+    const { ez } = await fixture();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const sync = vi.spyOn(Engine.prototype, "sync").mockImplementationOnce(async () => {
+      await blocked;
+      return { entries: 0, damaged: 0, rebased: 0, refolded: false };
+    });
+    const close = vi.spyOn(Engine.prototype, "close");
+    const stop = ez.subscribe({}, () => {});
+    try {
+      await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+      stop();
+      const closing = ez.close();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(close).not.toHaveBeenCalled();
+      release();
+      await closing;
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      sync.mockRestore();
+      close.mockRestore();
     }
   });
 
