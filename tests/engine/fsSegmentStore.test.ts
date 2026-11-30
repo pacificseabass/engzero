@@ -249,6 +249,24 @@ describe("FsSegmentStore recovery", () => {
     expect((await store.read(ref as NonNullable<typeof ref>)).entries).toHaveLength(1);
   });
 
+  it("keeps a segment that was written again while the idle closer waited for its lock", async () => {
+    const { store, writerDir, create } = await fixture();
+    await append(store, "first");
+    const path = join(writerDir, "00000001.ndjson.open");
+    const old = new Date(Date.now() - 60_000);
+    await utimes(path, old, old);
+
+    const janitor = create();
+    const lock = janitor["lock"].bind(janitor);
+    janitor["lock"] = async (writer) => {
+      janitor["lock"] = lock;
+      await append(store, "fresh");
+      return lock(writer);
+    };
+    expect(await janitor.closeIdleSegments(1000)).toBe(0);
+    expect(await readdir(writerDir)).toEqual(["00000001.ndjson.open"]);
+  });
+
   it("closes segments abandoned by a dead process", async () => {
     const { store, create, writerDir } = await fixture();
     await append(store, "k1");

@@ -345,18 +345,9 @@ export class FsSegmentStore implements WritableSegmentStore {
           continue;
         }
         const state = this.stateFor(writer);
-        await this.serialize(state, async () => {
-          const release = await this.lock(writer);
-          try {
-            await this.refresh(state);
-            if (state.open !== null) {
-              await this.closeOpenSegment(state);
-              closed += 1;
-            }
-          } finally {
-            await release();
-          }
-        });
+        if (await this.closeIfIdle(state, file.seqStart, idleMs, nowMs)) {
+          closed += 1;
+        }
       }
     }
 
@@ -558,17 +549,39 @@ export class FsSegmentStore implements WritableSegmentStore {
   }
 
   private scheduleIdleClose(state: WriterState): void {
-    if (this.idleCloseMs <= 0) {
+    if (this.idleCloseMs <= 0 || state.open === null) {
       return;
     }
     if (state.idleTimer !== null) {
       clearTimeout(state.idleTimer);
     }
+    const { seqStart } = state.open;
     state.idleTimer = setTimeout(() => {
       state.idleTimer = null;
-      void this.closeWriter(state.writer).catch(() => undefined);
+      void this.closeIfIdle(state, seqStart, this.idleCloseMs, Date.now()).catch(() => undefined);
     }, this.idleCloseMs);
     state.idleTimer.unref();
+  }
+
+  private closeIfIdle(state: WriterState, seqStart: number, idleMs: number, nowMs: number): Promise<boolean> {
+    return this.serialize(state, async () => {
+      const release = await this.lock(state.writer);
+      try {
+        await this.refresh(state);
+        if (state.open?.seqStart !== seqStart) {
+          return false;
+        }
+        const { mtimeMs } = await state.open.handle.stat();
+        if (nowMs - mtimeMs < idleMs) {
+          this.scheduleIdleClose(state);
+          return false;
+        }
+        await this.closeOpenSegment(state);
+        return true;
+      } finally {
+        await release();
+      }
+    });
   }
 
   private clearTimers(state: WriterState): void {
