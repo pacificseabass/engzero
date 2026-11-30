@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ledgerTarget } from "../../src/consumers/ledger/ledgerTypes.js";
 import { FsSegmentStore } from "../../src/engine/segments/fsSegmentStore.js";
+import { Projection } from "../../src/engine/projection/projection.js";
 import { deriveEntryId } from "../../src/engine/entry.js";
 import type { EngineChange } from "../../src/engine/engine.js";
 import { createLogFixture } from "../helpers/logFixture.js";
@@ -196,6 +197,22 @@ describe("Engine.emit", () => {
 });
 
 describe("Engine across processes", () => {
+  it("closes SQLite when closing the writer segment fails", async () => {
+    const { engine } = await fixture();
+    await engine.count();
+    const closeIndex = vi.spyOn(Projection.prototype, "close");
+    const closeStore = vi.spyOn(FsSegmentStore.prototype, "close")
+      .mockRejectedValueOnce(new Error("segment rename failed"));
+    try {
+      await expect(engine.close()).rejects.toThrow("segment rename failed");
+      expect(closeIndex).toHaveBeenCalledOnce();
+      expect(await engine.count()).toBe(0);
+    } finally {
+      closeStore.mockRestore();
+      closeIndex.mockRestore();
+    }
+  });
+
   it("leaves a closed segment behind and a private state directory", async () => {
     const { engine, paths, stateDir } = await fixture();
     await engine.emit({ target: EVENTS, kind: "note" });

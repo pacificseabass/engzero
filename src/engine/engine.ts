@@ -515,9 +515,12 @@ export class Engine {
       throw new Error("A change listener cannot close this engine.");
     }
     await this.queue.catch(() => undefined);
-    await this.store.close();
-    this.projection.close();
-    this.ready = null;
+    try {
+      await this.store.close();
+    } finally {
+      this.ready = null;
+      this.projection.close();
+    }
   }
 
   /** Open the index and catch up with the log, once per process. */
