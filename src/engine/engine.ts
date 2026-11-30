@@ -32,6 +32,7 @@ import {
   type Snapshot,
   type SnapshotRef,
   archiveEntries,
+  chooseSnapshot,
   chooseSnapshotRef,
   dominates,
   isSubsumed,
@@ -615,8 +616,11 @@ export class Engine {
 
     // Snapshots this machine did not adopt still hold entries it may lack.
     const archivesChanged = archiveKey !== (this.projection.note("archives") ?? "");
+    let loadedArchiveKey = archiveKey;
     if (archivesChanged) {
-      fresh.push(...archiveEntries((await this.loadSnapshots()).all, winner));
+      const { all } = await this.loadSnapshots();
+      fresh.push(...archiveEntries(all, winner));
+      loadedArchiveKey = all.filter((s) => s.id !== winner?.id).map((s) => s.id).sort().join(",");
     }
 
     if (fresh.length === 0 && updates.length === 0 && seenStamps.size === 0 && !archivesChanged) {
@@ -629,7 +633,7 @@ export class Engine {
     const unseen = uncovered.filter((entry) => !this.projection.has(entry.id));
     const outcome = this.projection.apply(uncovered, updates);
     this.projection.setWriterStamps(seenStamps);
-    this.projection.setNote("archives", archiveKey);
+    this.projection.setNote("archives", loadedArchiveKey);
 
     let docs = outcome.changedDocs;
     if (outcome.dirty) {
@@ -835,12 +839,7 @@ export class Engine {
         all.push(snapshot);
       }
     }
-    const winnerRef = chooseSnapshotRef(refs, this.rules.version);
-
-    return {
-      all,
-      winner: winnerRef === null ? null : (this.snapshotCache.get(winnerRef.id) ?? null),
-    };
+    return { all, winner: chooseSnapshot(all, this.rules.version) };
   }
 
   /** Read one snapshot, once per process. Null if it vanished or cannot be read. */

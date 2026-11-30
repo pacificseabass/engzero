@@ -311,6 +311,25 @@ describe("two machines syncing a log directory", () => {
     );
   });
 
+  it("retries an archive whose completed filename arrived before its contents", async () => {
+    const { machines: m } = await machines(["home", "away"]);
+    const home = m.home!.open().engine;
+    const away = m.away!.open().engine;
+    const input = { target: "notes/home", kind: "note" };
+    await home.emit(input);
+    await home.emit(input);
+    await home.compact();
+    await away.emit({ target: "notes/away", kind: "note" });
+    await away.compact();
+    const archive = (await syncable(m.away!.paths.log)).find((file) => file.endsWith(".snap"))!;
+    await deliverPartial(m.away!.sync, m.home!.sync, archive, 0.5);
+    await home.sync();
+    expect(await home.count({ target: "notes/home" })).toBe(2);
+    await deliverWhole(m.away!.sync, m.home!.sync, archive);
+    await home.sync();
+    expect(await home.count({ target: "notes/away" })).toBe(1);
+  });
+
   it.each([0, 10])("preserves the unpublished tail when a copy stops %i bytes past a newline", async (extra) => {
     const { machines: m, clock } = await machines(["home", "away"]);
     const home = m.home!;
