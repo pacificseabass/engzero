@@ -48,18 +48,7 @@ export async function importStateJsonFile(
   }
 
   const sourcePath = resolve(path);
-  let sourceText: string;
-  try {
-    sourceText = await readFile(sourcePath, "utf8");
-  } catch (error) {
-    throw new RuntimeError(
-      `Cannot read ${sourcePath}: ${formatError(error)}`,
-      "import-source-unreadable",
-      "RuntimeError",
-      { cause: error },
-    );
-  }
-  const state = parseImportSource(sourceText, sourcePath);
+  const { state, sourceText } = await readImportSource(sourcePath);
 
   const identity = {
     client: IMPORT_CLIENT,
@@ -100,6 +89,24 @@ export async function importStateJsonFile(
   } finally {
     await engine.close();
   }
+}
+
+export async function readImportSource(sourcePath: string): Promise<{
+  sourceText: string;
+  state: AgentRuntimeState;
+}> {
+  let sourceText: string;
+  try {
+    sourceText = await readFile(sourcePath, "utf8");
+  } catch (error) {
+    throw new RuntimeError(
+      `Cannot read ${sourcePath}: ${formatError(error)}`,
+      "import-source-unreadable",
+      "RuntimeError",
+      { cause: error },
+    );
+  }
+  return { sourceText, state: parseImportSource(sourceText, sourcePath) };
 }
 
 /** Decode the version-1 export from the exact bytes used for the completion record. */

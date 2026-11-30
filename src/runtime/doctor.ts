@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import type { AgentRuntimeConfig } from "../config/configSchema.js";
@@ -11,8 +10,7 @@ import {
   verifyStateJson,
 } from "../consumers/ledger/importStateJson.js";
 import type { EntryBody } from "../engine/entry.js";
-import { JsonStateStore } from "../state/jsonStateStore.js";
-import { RuntimeError, formatError } from "../util/errors.js";
+import { readImportSource } from "./importStateJson.js";
 import { createRuntime } from "./createRuntime.js";
 
 export type DoctorReport = {
@@ -121,20 +119,8 @@ export async function runDoctor(
 
     if (options.stateJson !== undefined) {
       const sourcePath = resolve(options.stateJson);
-      try {
-        await readFile(sourcePath);
-      } catch (error) {
-        throw new RuntimeError(
-          `Cannot read ${sourcePath}: ${formatError(error)}`,
-          "import-source-unreadable",
-          "RuntimeError",
-          { cause: error },
-        );
-      }
-      report.verification = await verifyStateJson(
-        engine,
-        await new JsonStateStore(sourcePath).load(),
-      );
+      const { state } = await readImportSource(sourcePath);
+      report.verification = await verifyStateJson(engine, state);
       if (!report.verification.ok) {
         report.warnings.push(`The event log does not match ${sourcePath}.`);
       }

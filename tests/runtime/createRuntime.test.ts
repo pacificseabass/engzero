@@ -14,6 +14,8 @@ import { importStateJsonFile } from "../../src/runtime/importStateJson.js";
 import { createEmptyState } from "../../src/state/stateTypes.js";
 import { JsonStateStore } from "../../src/state/jsonStateStore.js";
 
+import { buildLegacyState } from "../helpers/legacyState.js";
+
 const tempDirs: string[] = [];
 const runtimes: Runtime[] = [];
 
@@ -71,6 +73,21 @@ describe("runtime construction", () => {
     const report = await runDoctor(config);
     expect(formatDoctorReport(report)).toContain(entry.entry.id);
     expect(report.imports).toEqual([]);
+  });
+
+  it("verifies the file doctor read even if a later open would see an empty store", async () => {
+    const { rootPath, config } = await createFixture();
+    config.state = { type: "log", path: join(rootPath, "log-state") };
+    const { state, vaultDir } = await buildLegacyState();
+    tempDirs.push(vaultDir);
+    const path = join(rootPath, "source.json");
+    await writeFile(path, JSON.stringify(state));
+    // A second JsonStateStore.load would return an empty state if the file disappeared.
+    vi.spyOn(JsonStateStore.prototype, "load").mockResolvedValueOnce(createEmptyState());
+
+    const report = await runDoctor(config, { stateJson: path });
+    expect(report.verification?.changeSets.source).toBe(Object.keys(state.changeSets).length);
+    expect(report.verification?.ok).toBe(false);
   });
 
   it("imports the same source bytes it records as completed", async () => {
