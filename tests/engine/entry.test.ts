@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { canonicalJson } from "../../src/engine/canonical.js";
 import { compareOrder, nextClock } from "../../src/engine/clock.js";
 import {
   deriveEntryId,
@@ -12,6 +13,13 @@ import { makeEntry } from "../harness/builders.js";
 
 const A = "sim:a@alpha";
 const B = "sim:b@beta";
+
+describe("canonical JSON", () => {
+  it("preserves literal object keys from logged JSON", () => {
+    const json = '{"nested":{"__proto__":"user value","a":1}}';
+    expect(canonicalJson(JSON.parse(json))).toBe(json);
+  });
+});
 
 describe("entry identity", () => {
   it("derives the same id for the same writer and idempotency key", () => {
