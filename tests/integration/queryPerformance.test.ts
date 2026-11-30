@@ -100,6 +100,7 @@ describe("queries at the scale of the evidence corpus", () => {
       fixture.engine.query({ limit: 20, ...build(corpus) }),
     );
 
+    expect(value.entries.length).toBeGreaterThan(0);
     expect(value.entries.length).toBeLessThanOrEqual(20);
     expect(ms).toBeLessThan(BUDGET_MS);
   });
