@@ -99,7 +99,7 @@ export function createMcpServer(ez: Engzero, config: AgentRuntimeConfig): McpSer
     handle: (run) => async (args) => {
       try {
         if (config.state.type === "log") {
-          await ez.sync().catch(() => undefined);
+          await ez.sync();
         }
 
         return await run(args);

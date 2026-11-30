@@ -107,6 +107,15 @@ async function connected(extra: Record<string, unknown> = {}) {
 }
 
 describe("MCP server tools", () => {
+  it("reports a catch-up failure before performing a tool write", async () => {
+    const { ez, call } = await connected();
+    vi.spyOn(ez, "sync").mockRejectedValueOnce(new RuntimeError("Catch-up failed", "sync-failed"));
+    const result = await call("log_emit", { target: "notes/a", kind: "note" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("sync-failed");
+    expect((await ez.query({ target: "notes/a", limit: 1 })).entries).toHaveLength(0);
+  });
+
   it("lists a tool for every operation, with read-only ones marked", async () => {
     const { client } = await connected();
     const { tools } = await client.listTools();
