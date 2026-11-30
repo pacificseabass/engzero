@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -304,6 +304,29 @@ describe("two machines syncing a log directory", () => {
     expect(await away.changeSets.get(created.id, { all: true })).toEqual(
       await home.changeSets.get(created.id, { all: true }),
     );
+  });
+
+  it.each([0, 10])("preserves the unpublished tail when a copy stops %i bytes past a newline", async (extra) => {
+    const { machines: m, clock } = await machines(["home", "away"]);
+    const home = m.home!;
+    const away = m.away!;
+    const writer = home.open().engine;
+    const input = { target: "notes/a", kind: "note" };
+    await writer.emit(input);
+    await writer.emit(input);
+    await writer.close();
+    await writer.emit(input);
+    await writer.close();
+    await deliver(home.sync, away.sync);
+    const [first] = (await syncable(home.paths.log)).sort();
+    const path = join(away.paths.log, first!);
+    const full = await readFile(path);
+    await writeFile(path, full.subarray(0, full.indexOf(10) + 1 + extra));
+
+    clock.advance(60 * DAY);
+    const reader = away.open().engine;
+    expect((await reader.compact({ retentionMs: DAY })).prunedSegments).toBe(0);
+    expect(await readFile(path)).toEqual(full.subarray(0, full.indexOf(10) + 1 + extra));
   });
 
   it("recovers when a prune's deletions arrive before the snapshot that explains them", async () => {

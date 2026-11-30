@@ -792,17 +792,23 @@ export class Engine {
       const refs: SegmentRef[] = await this.store.listSegments(writer);
       // The newest segment stays, open or closed: the writer's next seq is
       // recovered from it.
-      for (const ref of refs.slice(0, -1)) {
+      for (let index = 0; index + 1 < refs.length; index++) {
+        const ref = refs[index];
         if (ref.open) {
           continue;
         }
-        if (ref.seqStart > (snapshot.hwm[writer] ?? 0)) {
+        const nextStart = refs[index + 1].seqStart;
+        if (nextStart - 1 > (snapshot.hwm[writer] ?? 0)) {
           break;
         }
-        const { entries } = await this.store.read(ref);
+        // A partial sync can stop exactly at a newline. Only the next
+        // filename proves that the entire sequence range has arrived.
+        const { entries, damaged, partial } = await this.store.read(ref);
         if (
-          entries.length > 0 &&
-          entries.every((entry) => isPrunable(entry, snapshot, nowMs, retentionMs))
+          !partial && damaged === 0 && entries.length === nextStart - ref.seqStart &&
+          entries.every((entry, offset) =>
+            entry.writer === writer && entry.seq === ref.seqStart + offset &&
+            isPrunable(entry, snapshot, nowMs, retentionMs))
         ) {
           await this.store.remove(ref);
           pruned += 1;
