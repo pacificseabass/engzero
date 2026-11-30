@@ -167,9 +167,9 @@ export class Engine {
   private openingSync: SyncResult | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly notification = new AsyncLocalStorage<{ active: boolean }>();
-  /** Highest index row `poll` has looked at. */
-  private seenRow = 0;
-  /** Entries above `seenRow` that listeners have already been told about. */
+  /** Highest local arrival position examined by `poll`. */
+  private seenPosition = 0;
+  /** Entries above `seenPosition` that listeners have already been told about. */
   private readonly announced = new Set<string>();
 
   constructor(options: EngineOptions) {
@@ -275,13 +275,13 @@ export class Engine {
       if (this.projection.isDirty()) {
         await this.catchUp();
       }
-      const rows = this.projection.all<{ row: number; id: string }>(
-        "SELECT rowid AS row, id FROM entries WHERE rowid > ? ORDER BY rowid",
-        this.seenRow,
+      const rows = this.projection.all<{ position: number; id: string }>(
+        "SELECT position, id FROM arrivals WHERE position > ? ORDER BY position",
+        this.seenPosition,
       );
       const entries: Entry[] = [];
       for (const row of rows) {
-        this.seenRow = Math.max(this.seenRow, row.row);
+        this.seenPosition = row.position;
         if (this.announced.delete(row.id)) {
           continue;
         }
@@ -416,9 +416,13 @@ export class Engine {
   /** Throw the projection away and fold the whole log again. */
   rebuild(): Promise<void> {
     return this.serialize(async () => {
+      const opening = this.ready === null;
       this.projection.open();
       this.ready = Promise.resolve();
       await this.refold();
+      if (opening) {
+        this.markSeen();
+      }
     });
   }
 
@@ -695,9 +699,6 @@ export class Engine {
         break;
       }
     }
-    // A rebuild renumbers the index rows.
-    this.markSeen();
-
     const changed: string[] = [];
     const after = this.projection.all<{ key: string; value: string }>(
       "SELECT key, value FROM docs",
@@ -889,8 +890,8 @@ export class Engine {
 
   /** Everything folded so far has been announced, or needs no announcing. */
   private markSeen(): void {
-    this.seenRow =
-      this.projection.get<{ row: number | null }>("SELECT MAX(rowid) AS row FROM entries")?.row ?? 0;
+    this.seenPosition =
+      this.projection.get<{ last: number | null }>("SELECT MAX(position) AS last FROM arrivals")?.last ?? 0;
     this.announced.clear();
   }
 

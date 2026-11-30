@@ -317,6 +317,7 @@ export class Projection {
         this.noteRebase(item.entry);
       }
       applyOrdered(this.store, this.rules, ordered, coveredBy(snapshot));
+      this.run("DELETE FROM arrivals WHERE id NOT IN (SELECT id FROM entries)");
 
       const last = ordered[ordered.length - 1];
       this.setMeta(
@@ -584,6 +585,10 @@ export class Projection {
   private insertEntry(entry: Entry, clock: number, frozen: boolean): void {
     const identity = parseWriterId(entry.writer);
     const cause = entry.cause;
+    this.run(
+      "INSERT INTO arrivals(id) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM arrivals WHERE id = ?)",
+      entry.id, entry.id,
+    );
     this.run(
       `INSERT INTO entries(
          id, writer, client, session, host, seq, clock, rebased_from, ts, action_ts, kind,

@@ -285,6 +285,23 @@ describe("Engine across processes", () => {
     expect(replay).toMatchObject({ duplicate: true, entry: { seq: 1 } });
   });
 
+  it("polls exactly the new arrival when another process refolds earlier history", async () => {
+    const { engine, open } = await fixture();
+    await engine.emit({ target: EVENTS, kind: "note" });
+    const watcher = open({ session: "watcher" }).engine;
+    await watcher.poll();
+    const heard: string[] = [];
+    watcher.onChange(({ entries }) => { heard.push(...entries.map((entry) => entry.id)); });
+
+    const remote = open({ host: "beta", session: "a" }, "remote").engine;
+    const arrival = await remote.emit({ target: EVENTS, kind: "note" });
+    await remote.close();
+    expect((await engine.sync()).refolded).toBe(true);
+    await watcher.poll();
+    await watcher.poll();
+    expect(heard).toEqual([arrival.entry.id]);
+  });
+
   it("catches up with segments that arrived from another machine", async () => {
     const { engine, open } = await fixture();
     await engine.emit({ target: EVENTS, kind: "note", body: { text: "local" } });

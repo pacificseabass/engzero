@@ -3,7 +3,7 @@
  * and can be deleted and rebuilt, so a schema change is handled by bumping
  * the version and refolding, not by migrating rows.
  */
-export const SCHEMA_VERSION = "2";
+export const SCHEMA_VERSION = "3";
 
 export const ENGINE_TABLES = [
   "entries",
@@ -24,6 +24,13 @@ export const ENGINE_SCHEMA: readonly string[] = [
      key TEXT PRIMARY KEY,
      value TEXT NOT NULL
    ) WITHOUT ROWID`,
+
+  // Poll cursors track local arrival, which survives refolds in a different log order.
+  // Rebuild removes mappings only for entries that are actually gone.
+  `CREATE TABLE IF NOT EXISTS arrivals(
+     position INTEGER PRIMARY KEY AUTOINCREMENT,
+     id TEXT NOT NULL UNIQUE
+   )`,
 
   // One row per known entry. `clock` is the clock the entry is ordered at;
   // `rebased_from` keeps the written clock when a rebase moved it.
