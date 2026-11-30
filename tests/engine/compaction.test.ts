@@ -214,6 +214,10 @@ describe("Engine.compact", () => {
     expect(result.snapshot).not.toBeNull();
     expect(result.prunedSegments).toBe(0);
     expect(await segmentCount(fx.paths.log)).toBe(segments);
+    await reopened.engine.emit({ target: "notes/new", kind: "note" });
+    const next = await reopened.engine.compact({ keepSegments: true });
+    expect(next.removedSnapshots).toBe(0);
+    expect(await readdir(join(fx.paths.log, "__snapshot__"))).toHaveLength(2);
   });
 
   it("is adopted by another session's index without that session compacting", async () => {

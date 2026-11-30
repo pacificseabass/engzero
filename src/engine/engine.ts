@@ -327,7 +327,7 @@ export class Engine {
 
       let removedSnapshots = 0;
       let prunedSegments = 0;
-      if (adopted !== null) {
+      if (adopted !== null && options.keepSegments !== true) {
         for (const snapshot of all) {
           // Everything it covered is in the adopted one, entries included.
           if (snapshot.id !== adopted.id && dominates(adopted, snapshot)) {
@@ -336,13 +336,11 @@ export class Engine {
             removedSnapshots += 1;
           }
         }
-        if (options.keepSegments !== true) {
-          prunedSegments = await this.prune(
-            adopted,
-            now.getTime(),
-            options.retentionMs ?? DEFAULT_RETENTION_MS,
-          );
-        }
+        prunedSegments = await this.prune(
+          adopted,
+          now.getTime(),
+          options.retentionMs ?? DEFAULT_RETENTION_MS,
+        );
       }
       if (taken !== null) {
         const docs = await this.refold();
