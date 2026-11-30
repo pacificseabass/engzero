@@ -4,6 +4,8 @@ import type { Entry, WriterId } from "./entry.js";
 import {
   type OrderedEntry,
   applyOrdered,
+  isRebaseEntry,
+  readRebaseBody,
   orderEntries,
   pendingEntries,
 } from "./fold/fold.js";
@@ -70,7 +72,12 @@ export function takeSnapshot(input: TakeSnapshotInput): Snapshot | null {
       if (!covered(entry)) {
         continue;
       }
-      const blocked = entry.parents.some((parentId) => {
+      // Frozen rebase records are no longer part of the ordering pre-pass.
+      // Keep their mappings pending until the mapped entries are frozen too.
+      const dependencies = isRebaseEntry(entry)
+        ? [...entry.parents, ...Object.keys(readRebaseBody(entry)?.mapping ?? {})]
+        : entry.parents;
+      const blocked = dependencies.some((parentId) => {
         const parent = byId.get(parentId);
 
         return parent === undefined ? !previouslyCovered(parentId) : !covered(parent);

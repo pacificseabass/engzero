@@ -214,6 +214,17 @@ describe("snapshot", () => {
     expect(snapshotOf([b1, a1]).state).toEqual(fold([a1, b1], null, toyRules).store.dump());
   });
 
+  it("retains a pending rebase mapping until the entry being moved arrives", () => {
+    const record = makeEntry({
+      writer: B, seq: 1, clock: 12, kind: REBASE_KIND, target: REBASE_TARGET,
+      body: { snapshotId: "other", mapping: { [a1.id]: 10 } },
+    });
+    expect(takeSnapshot({
+      winner: null, entries: [record], rules: toyRules, takenBy: B, takenAt: NOW,
+    })).toBeNull();
+    expect(snapshotOf([record, a1]).entries.find((r) => r.entry.id === a1.id)?.clock).toBe(10);
+  });
+
   it("stops at a missing seq, and at an entry whose parent is left out", () => {
     // a2 is missing, so a3 cannot be covered; b3 depends on a3.
     const a3 = makeEntry({ writer: A, seq: 3, clock: 5, target: "list/0" });
