@@ -92,6 +92,23 @@ describe("lease rules", () => {
     expect(log.flags()).toEqual([]);
   });
 
+  it("flags an unrepresentable expiry and continues folding", () => {
+    const log = leaseLog();
+    log.add(A, "claim", 0, { ttlMs: 1e100 });
+    log.add(B, "claim", 1);
+    expect(log.state()?.holder).toBe(B);
+    expect(log.flags()).toEqual([[A, "invalid-expiry"]]);
+  });
+
+  it("keeps the last renewal when the holder's wall clock moves backwards", () => {
+    const log = leaseLog();
+    log.add(A, "claim", 0);
+    log.add(A, "heartbeat", 8);
+    log.add(A, "heartbeat", 3);
+    log.add(B, "claim", 14);
+    expect(log.state()).toMatchObject({ holder: A, lastHeartbeat: at(8), expiresAt: at(18) });
+  });
+
   it("uses a ten minute TTL when the claim does not say", () => {
     const log = leaseLog();
     log.add(A, "claim", 0);

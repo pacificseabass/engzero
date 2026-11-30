@@ -35,7 +35,7 @@ export function resourceOf(target: string): string {
 
 /** The writer holding a resource at a given time, or null. */
 export function holderAt(lease: LeaseState | undefined, at: string): WriterId | null {
-  return lease !== undefined && lease.holder !== null && lease.expiresAt > at
+  return lease !== undefined && lease.holder !== null && Date.parse(lease.expiresAt) > Date.parse(at)
     ? lease.holder
     : null;
 }
@@ -43,10 +43,6 @@ export function holderAt(lease: LeaseState | undefined, at: string): WriterId | 
 /** Read a lease from fold state, for rules that care whether a resource is held. */
 export function leaseIn(store: FoldStore, resource: string): LeaseState | undefined {
   return store.getDoc(leaseTarget(resource)) as LeaseState | undefined;
-}
-
-function expiry(entry: Entry, ttlMs: number): string {
-  return new Date(Date.parse(entry.ts) + ttlMs).toISOString();
 }
 
 function ttlOf(entry: Entry, fallback: number): number {
@@ -68,7 +64,7 @@ function ttlOf(entry: Entry, fallback: number): number {
  */
 export const leaseRules: RuleSet = {
   prefix: LEASE_PREFIX,
-  version: "1",
+  version: "2",
   apply: (entry, ctx) => {
     const resource = resourceOf(entry.target);
     if (resource.length === 0) {
@@ -87,6 +83,16 @@ export const leaseRules: RuleSet = {
       ctx.store.putDoc(entry.target, { resource, ...next });
     };
 
+    const renew = (nextHolder: string, claimedAt: string, heartbeat: string, ttlMs: number) => {
+      const end = new Date(Date.parse(heartbeat) + ttlMs);
+      // The index compares four-digit UTC timestamps in lexical order.
+      if (!Number.isFinite(end.getTime()) || end.getUTCFullYear() > 9999 || end.getUTCFullYear() < 0) {
+        ctx.flag("invalid-expiry");
+        return;
+      }
+      put({ holder: nextHolder, claimedAt, lastHeartbeat: heartbeat, ttlMs, expiresAt: end.toISOString() });
+    };
+
     switch (entry.kind) {
       case "claim": {
         if (holder !== null && holder !== entry.writer) {
@@ -95,14 +101,10 @@ export const leaseRules: RuleSet = {
           return;
         }
         const ttlMs = ttlOf(entry, DEFAULT_LEASE_TTL_MS);
-        put({
-          holder: entry.writer,
-          // Claiming again while holding extends the lease without restarting it.
-          claimedAt: holder === entry.writer && current !== undefined ? current.claimedAt : entry.ts,
-          expiresAt: expiry(entry, ttlMs),
-          lastHeartbeat: entry.ts,
-          ttlMs,
-        });
+        const continuing = holder === entry.writer && current !== undefined;
+        const heartbeat = continuing && Date.parse(current.lastHeartbeat) > Date.parse(entry.ts)
+          ? current.lastHeartbeat : entry.ts;
+        renew(entry.writer, continuing ? current.claimedAt : entry.ts, heartbeat, ttlMs);
 
         return;
       }
@@ -115,7 +117,9 @@ export const leaseRules: RuleSet = {
 
           return;
         }
-        put({ ...current, expiresAt: expiry(entry, current.ttlMs), lastHeartbeat: entry.ts });
+        if (Date.parse(entry.ts) >= Date.parse(current.lastHeartbeat)) {
+          renew(entry.writer, current.claimedAt, entry.ts, current.ttlMs);
+        }
 
         return;
       }
@@ -148,13 +152,7 @@ export const leaseRules: RuleSet = {
           return;
         }
         const ttlMs = ttlOf(entry, current.ttlMs);
-        put({
-          holder: to,
-          claimedAt: entry.ts,
-          expiresAt: expiry(entry, ttlMs),
-          lastHeartbeat: entry.ts,
-          ttlMs,
-        });
+        renew(to, entry.ts, entry.ts, ttlMs);
 
         return;
       }
