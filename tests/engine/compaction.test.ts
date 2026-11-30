@@ -166,6 +166,23 @@ describe("Engine.compact", () => {
     expect((await rebuilt.changeSets.get(id))?.eventCount).toBe((after?.eventCount as number) + 1);
   });
 
+  it("restores a damaged cached snapshot before pruning its only raw copy", async () => {
+    const fx = await fixture();
+    const original = await fx.engine.emit({ target: "notes/one", kind: "note" });
+    await fx.engine.close();
+    const compacting = fx.open().engine;
+    await compacting.emit({ target: "notes/two", kind: "note" });
+    await compacting.compact({ keepSegments: true });
+    const dir = join(fx.paths.log, "__snapshot__");
+    const [name] = await readdir(dir);
+    await writeFile(join(dir, name), "incomplete delivery");
+
+    fx.clock.advance(DAY);
+    expect((await compacting.compact({ retentionMs: 0 })).prunedSegments).toBe(1);
+    const recovered = fx.open({}, "fresh-index").engine;
+    expect((await recovered.entry(original.entry.id))?.entry).toEqual(original.entry);
+  });
+
   it("keeps every writer's newest segment, however old", async () => {
     const fx = await fixture();
     await seeded(fx);

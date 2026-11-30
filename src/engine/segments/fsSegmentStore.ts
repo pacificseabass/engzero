@@ -250,12 +250,9 @@ export class FsSegmentStore implements WritableSegmentStore {
     const dir = join(this.root, SNAPSHOT_DIR);
     const path = join(dir, snapshotName(ref));
     await mkdir(dir, { recursive: true, mode: DIR_MODE });
-    if (!(await exists(path))) {
-      await writeAtomic(path, gzipSync(Buffer.from(encodeSnapshot(snapshot), "utf8")));
-    } else {
-      // A replicated snapshot can become the only remaining history too.
-      await syncPath(path);
-    }
+    // A sync tool may have replaced a previously read file since it was cached.
+    // Publish the complete snapshot that authorized pruning, even if the name exists.
+    await writeAtomic(path, gzipSync(Buffer.from(encodeSnapshot(snapshot), "utf8")));
     // File fsync alone does not persist the rename, or the creation of the
     // snapshot directory. Both must survive a crash before prune may run.
     await syncPath(dir);
