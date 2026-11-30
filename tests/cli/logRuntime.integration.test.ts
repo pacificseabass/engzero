@@ -596,7 +596,7 @@ describe("leases from the CLI", () => {
 
 describe("compaction and sync from the CLI", () => {
   it("snapshots, reports status, and keeps serving the same change set", async () => {
-    const { rootPath, statePath, run, json } = await createCliFixture();
+    const { statePath, run, json } = await createCliFixture();
     await json("project", "init", "demo");
     const created = await json<ChangeSet>("change-set", "create", "--project", "demo", "--goal", "Compact");
     await json("change-set", "event", created.id, "--message", "before the snapshot");
@@ -619,6 +619,10 @@ describe("compaction and sync from the CLI", () => {
       prunedSegments: number;
     };
     expect(pruned.prunedSegments).toBeGreaterThan(0);
+    const logDir = join(statePath, "log");
+    const writers = (await readdir(logDir)).filter((name) => name !== "__snapshot__");
+    expect(writers).toHaveLength(1);
+    expect(await readdir(join(logDir, writers[0]))).toEqual(["00000003.ndjson"]);
 
     expect(await json<ChangeSet>("change-set", "show", created.id, "--all")).toEqual(before);
     for (const suffix of ["", "-wal", "-shm"]) {
@@ -634,7 +638,6 @@ describe("compaction and sync from the CLI", () => {
       code: 1,
       stderr: "RuntimeError: Invalid --retention-days: soon. Expected a number of days.\n",
     });
-    expect(rootPath).toBeTruthy();
   }, 120_000);
 });
 
