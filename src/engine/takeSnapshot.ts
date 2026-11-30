@@ -60,6 +60,7 @@ export function takeSnapshot(input: TakeSnapshotInput): Snapshot | null {
     hwm.set(writer, seq);
   }
 
+  const previouslyCovered = coveredBy(winner);
   const byId = new Map(pending.map((entry) => [entry.id, entry]));
   const covered = (entry: Entry): boolean => entry.seq <= (hwm.get(entry.writer) ?? 0);
 
@@ -72,7 +73,7 @@ export function takeSnapshot(input: TakeSnapshotInput): Snapshot | null {
       const blocked = entry.parents.some((parentId) => {
         const parent = byId.get(parentId);
 
-        return parent !== undefined && !covered(parent);
+        return parent === undefined ? !previouslyCovered(parentId) : !covered(parent);
       });
       if (blocked) {
         hwm.set(entry.writer, entry.seq - 1);
@@ -88,7 +89,7 @@ export function takeSnapshot(input: TakeSnapshotInput): Snapshot | null {
 
   const store =
     winner === null ? new MemoryFoldStore() : MemoryFoldStore.from(winner.state);
-  applyOrdered(store, rules, subsumed, coveredBy(winner));
+  applyOrdered(store, rules, subsumed, previouslyCovered);
 
   const mergedHwm: Record<WriterId, number> = { ...(winner?.hwm ?? {}) };
   for (const [writer, seq] of hwm) {

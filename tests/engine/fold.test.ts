@@ -207,6 +207,13 @@ describe("snapshot", () => {
     ).toBeNull();
   });
 
+  it("waits for a missing parent before freezing its child", () => {
+    expect(takeSnapshot({
+      winner: null, entries: [b1], rules: toyRules, takenBy: A, takenAt: NOW,
+    })).toBeNull();
+    expect(snapshotOf([b1, a1]).state).toEqual(fold([a1, b1], null, toyRules).store.dump());
+  });
+
   it("stops at a missing seq, and at an entry whose parent is left out", () => {
     // a2 is missing, so a3 cannot be covered; b3 depends on a3.
     const a3 = makeEntry({ writer: A, seq: 3, clock: 5, target: "list/0" });
