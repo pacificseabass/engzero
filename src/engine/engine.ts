@@ -809,7 +809,18 @@ export class Engine {
       const refs: SegmentRef[] = await this.store.listSegments(writer);
       // The newest segment stays, open or closed: the writer's next seq is
       // recovered from it.
-      for (let index = 0; index + 1 < refs.length; index++) {
+      let anchor = refs.length - 1;
+      while (anchor > 0) {
+        const last = refs[anchor];
+        const { entries } = await this.store.read(last);
+        if (entries.some((entry) => entry.writer === writer && entry.seq >= last.seqStart)) {
+          break;
+        }
+        // A crash can leave an empty open segment. Recovery may discard
+        // it, so keep the previous segment that actually records a seq.
+        anchor--;
+      }
+      for (let index = 0; index < anchor; index++) {
         const ref = refs[index];
         if (ref.open) {
           continue;

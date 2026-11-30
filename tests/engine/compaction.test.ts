@@ -1,4 +1,4 @@
-import { readdir, rm } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -177,6 +177,21 @@ describe("Engine.compact", () => {
     for (const dir of (await readdir(fx.paths.log)).filter((name) => name !== "__snapshot__")) {
       expect((await readdir(join(fx.paths.log, dir))).length).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it("keeps the last sequence when a crash leaves a new empty open segment", async () => {
+    const fx = await fixture();
+    await fx.engine.emit({ target: "notes/a", kind: "note" });
+    await fx.engine.close();
+    const dir = join(fx.paths.log, "test~s1@alpha");
+    await writeFile(join(dir, "00000002.ndjson.open"), "");
+    fx.clock.advance(60 * DAY);
+    const janitor = fx.open();
+    await janitor.engine.compact();
+    await janitor.engine.tidy(0);
+    await janitor.engine.close();
+    const result = await fx.open().engine.emit({ target: "notes/b", kind: "note" });
+    expect(result.entry.seq).toBe(2);
   });
 
   it("drops ephemeral entries once covered and keeps what they did", async () => {
