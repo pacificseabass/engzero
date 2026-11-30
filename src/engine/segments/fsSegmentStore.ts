@@ -251,7 +251,14 @@ export class FsSegmentStore implements WritableSegmentStore {
     await mkdir(dir, { recursive: true, mode: DIR_MODE });
     if (!(await exists(path))) {
       await writeAtomic(path, gzipSync(Buffer.from(encodeSnapshot(snapshot), "utf8")));
+    } else {
+      // A replicated snapshot can become the only remaining history too.
+      await syncPath(path);
     }
+    // File fsync alone does not persist the rename, or the creation of the
+    // snapshot directory. Both must survive a crash before prune may run.
+    await syncPath(dir);
+    await syncPath(this.root);
 
     return ref;
   }
@@ -784,6 +791,15 @@ function decodeSnapshot(text: string): Snapshot {
   }
 
   return { ...header, state, entries, bloom };
+}
+
+async function syncPath(path: string): Promise<void> {
+  const handle = await open(path, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
 }
 
 async function writeAtomic(path: string, contents: Buffer): Promise<void> {

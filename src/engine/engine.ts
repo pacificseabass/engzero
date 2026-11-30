@@ -320,9 +320,9 @@ export class Engine {
       });
 
       const adopted = taken ?? winner;
-      if (taken !== null) {
-        await this.store.writeSnapshot(taken);
-        this.snapshotCache.set(taken.id, taken);
+      if (adopted !== null && (taken !== null || options.keepSegments !== true)) {
+        await this.store.writeSnapshot(adopted);
+        this.snapshotCache.set(adopted.id, adopted);
       }
 
       let removedSnapshots = 0;
