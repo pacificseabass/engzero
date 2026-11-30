@@ -555,13 +555,12 @@ export class Projection {
   }
 
   private applyOne(entry: Entry, clock: number, frozen: boolean): void {
-    this.insertEntry(entry, clock, frozen);
-    this.noteRebase(entry);
-
     const droppedBySnapshot = this.droppedMatcher();
     const missing = entry.parents.filter(
       (parent) => !this.has(parent) && !droppedBySnapshot(parent),
     );
+    this.insertEntry(entry, clock, frozen);
+    this.noteRebase(entry);
     if (missing.length > 0) {
       this.store.addFlag({
         entryId: entry.id,

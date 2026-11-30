@@ -87,6 +87,14 @@ describe("projection apply", () => {
     },
   );
 
+  it("matches a rebuild when an entry names itself as a parent", () => {
+    const entry = makeEntry({ writer: A, seq: 1, clock: 1 });
+    entry.parents = [entry.id];
+    const projection = memory();
+    projection.apply([entry]);
+    expect(projection.foldDump()).toEqual(fold([entry], null, toyRules).store.dump());
+  });
+
   it("skips entries it already has", () => {
     const projection = memory();
     const entry = makeEntry({ writer: A, seq: 1, clock: 1, body: { value: "a" } });
