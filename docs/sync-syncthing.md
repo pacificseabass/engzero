@@ -29,18 +29,9 @@ keeps them out without any ignore rule.
 
 1. On every machine, set `state.type: "log"` in `~/.config/engzero/config.yaml` and run
    any command once so `log/` exists.
-2. If a machine has an existing `state.json`, import it there first, naming the machine:
-
-   ```sh
-   engzero import state-json ~/.local/share/engzero/state.json --host "$(hostname)"
-   ```
-
-   Importing the second and third machines after the first is safe. Events both files
-   share are imported once, and change sets only one machine had are flagged
-   `orphan-root` for you to look over.
-3. In Syncthing, add `~/.local/share/engzero/log` as a folder on each machine, type
+2. In Syncthing, add `~/.local/share/engzero/log` as a folder on each machine, type
    **Send & Receive**, and share it with the others.
-4. Put this in `log/.stignore` on each machine:
+3. Put this in `log/.stignore` on each machine:
 
    ```
    *.ndjson.open
@@ -50,11 +41,23 @@ keeps them out without any ignore rule.
    A `.ndjson.open` file is a segment still being written. Other machines ignore open
    segments in any case; not syncing them saves copying a file that is still changing.
    It is renamed to `.ndjson` when its writer closes it, and travels then.
-5. Leave **Ignore Delete** off. Compaction deletes segments a snapshot covers, and that
+4. Leave **Ignore Delete** off. Compaction deletes segments a snapshot covers, and that
    deletion is meant to reach the other machines.
-6. For changes to show up within a few seconds on the local network, lower the folder's
+5. For changes to show up within a few seconds on the local network, lower the folder's
    watcher delay (`fsWatcherDelayS` under the folder's advanced settings). I believe the
    default is 10 seconds; check your version. One second is a reasonable value.
+
+6. Import existing `state.json` files one machine at a time. Before importing the next
+   file, wait for Syncthing to finish copying the previous import and run `engzero sync`
+   on the receiving machine. Use the name of the machine the file came from:
+
+   ```sh
+   engzero import state-json ~/.local/share/engzero/state.json --host "$(hostname)"
+   ```
+
+   Importing the second and third machines after the first is safe. Events both files
+   share are imported once, and change sets only one machine had are flagged
+   `orphan-root` for you to look over.
 
 ## Keeping a machine current
 
@@ -101,10 +104,8 @@ writer's entries are waiting to be applied.
   from the side whose snapshot is not adopted are gone. Change-set history is durable
   and is not affected.
 - A copy tool that writes files in place, instead of writing a temporary file and
-  renaming it as Syncthing does, can expose a half-written segment. engzero notices a
-  file that stops mid-line and reads the rest when it arrives. A file cut exactly at a
-  line boundary is only picked up on that writer's next segment or an
-  `engzero index rebuild`.
+  renaming it as Syncthing does, can expose a half-written segment. engzero folds complete lines as they arrive. Each sync checks the size
+  of closed segments, including copies that previously stopped at a line boundary.
 
 ## Acceptance checklist (to run on two real machines)
 
