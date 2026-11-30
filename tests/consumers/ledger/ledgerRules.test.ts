@@ -115,6 +115,7 @@ describe("lifecycle advice", () => {
     expect(suggest("created", "deployed")).toBe("off-lifecycle");
     expect(suggest("planning", "blocked_on_review")).toBe("off-lifecycle");
     expect(suggest("blocked_on_review", "executing")).toBe("off-lifecycle");
+    expect(suggest("constructor", "executing")).toBe("off-lifecycle");
   });
 });
 

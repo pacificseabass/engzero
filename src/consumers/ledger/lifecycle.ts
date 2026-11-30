@@ -31,5 +31,5 @@ export function suggest(from: string, to: string): TransitionAdvice {
     return "ok";
   }
 
-  return SUGGESTED[from]?.includes(to) === true ? "ok" : "off-lifecycle";
+  return Object.hasOwn(SUGGESTED, from) && SUGGESTED[from].includes(to) ? "ok" : "off-lifecycle";
 }
