@@ -1,11 +1,12 @@
 import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ledgerTarget } from "../../src/consumers/ledger/ledgerTypes.js";
 import { type BloomFilter, bloomAdd, bloomMatcher, createBloom } from "../../src/engine/bloom.js";
 import { isRebaseEntry, readRebaseBody } from "../../src/engine/fold/fold.js";
+import { FsSegmentStore } from "../../src/engine/segments/fsSegmentStore.js";
 import { createLogFixture } from "../helpers/logFixture.js";
 
 type Fixture = Awaited<ReturnType<typeof createLogFixture>>;
@@ -322,10 +323,21 @@ describe("rebase after a snapshot this machine missed", () => {
     await home.engine.compact();
     await away.engine.close();
 
-    // The laptop adopts the snapshot and writes its rebase record, and then
-    // loses its index before anything else happens.
+    // Interrupt the writer after the append but before the engine can refold.
     const back = fx.open({ host: "laptop", session: "l2" }, "laptop-state");
-    expect((await back.engine.sync()).rebased).toBe(1);
+    const append = FsSegmentStore.prototype.append;
+    const crash = vi.spyOn(FsSegmentStore.prototype, "append").mockImplementationOnce(async function (
+      this: FsSegmentStore, writer, id, make,
+    ) {
+      const result = await append.call(this, writer, id, make);
+      expect(isRebaseEntry(result.entry)).toBe(true);
+      throw new Error("stopped after rebase append");
+    });
+    try {
+      await expect(back.engine.sync()).rejects.toThrow("stopped after rebase append");
+    } finally {
+      crash.mockRestore();
+    }
     await back.engine.close();
     for (const suffix of ["", "-wal", "-shm"]) {
       await rm(`${join(fx.rootPath, "laptop-state", "index.sqlite")}${suffix}`, { force: true });
