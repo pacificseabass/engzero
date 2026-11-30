@@ -175,7 +175,7 @@ export class Projection {
 
   /** Highest clock folded so far. New entries are written above it. */
   frontier(): number {
-    return this.lastKey().clock;
+    return Math.max(this.lastKey().clock, Number(this.getMeta("snapshot_clock") ?? 0));
   }
 
   /** Id of the snapshot the current state was built on, if any. */

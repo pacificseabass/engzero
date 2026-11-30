@@ -304,6 +304,17 @@ describe("projection lifecycle", () => {
     expect(projection.writerStamps().get(A)).toBe("17");
   });
 
+  it("keeps the snapshot clock as the frontier with only a late entry pending", () => {
+    const high = makeEntry({ writer: A, seq: 1, clock: 50 });
+    const late = makeEntry({ writer: B, seq: 1, clock: 2 });
+    const snapshot = takeSnapshot({
+      winner: null, entries: [high], rules: toyRules, takenBy: A, takenAt: high.ts,
+    });
+    const projection = memory();
+    projection.rebuild([late], snapshot);
+    expect(projection.frontier()).toBe(fold([late], snapshot, toyRules).frontier);
+  });
+
   it("resumes from a snapshot and keeps what it retains", () => {
     const { entries } = randomLog(64, 120);
     const ordered = inFoldOrder(entries);
