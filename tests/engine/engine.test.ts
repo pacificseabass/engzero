@@ -1,9 +1,10 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ledgerTarget } from "../../src/consumers/ledger/ledgerTypes.js";
+import { FsSegmentStore } from "../../src/engine/segments/fsSegmentStore.js";
 import { deriveEntryId } from "../../src/engine/entry.js";
 import type { EngineChange } from "../../src/engine/engine.js";
 import { createLogFixture } from "../helpers/logFixture.js";
@@ -224,6 +225,27 @@ describe("Engine across processes", () => {
       "mine",
       "theirs",
     ]);
+  });
+
+  it("preserves another connection's committed write during an index rebuild", async () => {
+    const { engine, open } = await fixture();
+    await engine.emit({ target: EVENTS, kind: "note" });
+    const other = open({ session: "s2" }).engine;
+    await other.sync();
+    const read = FsSegmentStore.prototype.read;
+    const intercept = vi.spyOn(FsSegmentStore.prototype, "read").mockImplementationOnce(async function (
+      this: FsSegmentStore, ref, offset,
+    ) {
+      const result = await read.call(this, ref, offset);
+      await other.emit({ target: EVENTS, kind: "note" });
+      return result;
+    });
+    try {
+      await engine.rebuild();
+      expect(await other.count({ target: EVENTS })).toBe(2);
+    } finally {
+      intercept.mockRestore();
+    }
   });
 
   it("shares one writer between processes of the same session", async () => {

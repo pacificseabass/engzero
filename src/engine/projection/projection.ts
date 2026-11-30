@@ -157,6 +157,16 @@ export class Projection {
     this.db = null;
   }
 
+  /** Changes whenever another connection commits to this index. */
+  dataVersion(): number {
+    return this.get<{ data_version: number }>("PRAGMA data_version")!.data_version;
+  }
+
+  /** Publish a segment scan only if its view of the shared index is still current. */
+  ifUnchanged<T>(version: number, update: () => T): T | undefined {
+    return this.transaction(() => this.dataVersion() === version ? update() : undefined);
+  }
+
   /** True when the projection must be rebuilt before it is read. */
   isDirty(): boolean {
     return this.getMeta("dirty") === "1";

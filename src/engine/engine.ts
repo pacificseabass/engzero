@@ -555,6 +555,7 @@ export class Engine {
   }
 
   private async catchUp(): Promise<SyncResult> {
+    const version = this.projection.dataVersion();
     const refs = await this.store.listSnapshots();
     const winnerRef = chooseSnapshotRef(refs, this.rules.version);
     const archiveKey = refs
@@ -631,9 +632,15 @@ export class Engine {
     // entries may still be on disk until they are pruned.
     const uncovered = winner === null ? fresh : fresh.filter((entry) => !isSubsumed(winner, entry));
     const unseen = uncovered.filter((entry) => !this.projection.has(entry.id));
-    const outcome = this.projection.apply(uncovered, updates);
-    this.projection.setWriterStamps(seenStamps);
-    this.projection.setNote("archives", loadedArchiveKey);
+    const outcome = this.projection.ifUnchanged(version, () => {
+      const applied = this.projection.apply(uncovered, updates);
+      this.projection.setWriterStamps(seenStamps);
+      this.projection.setNote("archives", loadedArchiveKey);
+      return applied;
+    });
+    if (outcome === undefined) {
+      return this.catchUp();
+    }
 
     let docs = outcome.changedDocs;
     if (outcome.dirty) {
@@ -662,23 +669,31 @@ export class Engine {
         .map((row) => [row.key, row.value]),
     );
 
-    const { all, winner } = await this.loadSnapshots();
-    const pending = await this.readPending(winner);
-
-    this.projection.rebuild(
-      [...pending.entries, ...archiveEntries(all, winner)],
-      winner,
-      pending.progress,
-    );
-    this.projection.setWriterStamps(pending.stamps);
-    this.projection.setNote(
-      "archives",
-      all
-        .filter((snapshot) => snapshot !== winner)
-        .map((snapshot) => snapshot.id)
-        .sort()
-        .join(","),
-    );
+    for (;;) {
+      const version = this.projection.dataVersion();
+      const { all, winner } = await this.loadSnapshots();
+      const pending = await this.readPending(winner);
+      const published = this.projection.ifUnchanged(version, () => {
+        this.projection.rebuild(
+          [...pending.entries, ...archiveEntries(all, winner)],
+          winner,
+          pending.progress,
+        );
+        this.projection.setWriterStamps(pending.stamps);
+        this.projection.setNote(
+          "archives",
+          all
+            .filter((snapshot) => snapshot !== winner)
+            .map((snapshot) => snapshot.id)
+            .sort()
+            .join(","),
+        );
+        return true;
+      });
+      if (published) {
+        break;
+      }
+    }
     // A rebuild renumbers the index rows.
     this.markSeen();
 
