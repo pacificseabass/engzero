@@ -4,10 +4,13 @@ import { resolve } from "node:path";
 import type { AgentRuntimeConfig } from "../config/configSchema.js";
 import {
   IMPORT_TARGET,
+  IMPORT_KIND,
+  IMPORT_CLIENT,
   type ImportRecord,
   type StateJsonVerification,
   verifyStateJson,
 } from "../consumers/ledger/importStateJson.js";
+import type { EntryBody } from "../engine/entry.js";
 import { JsonStateStore } from "../state/jsonStateStore.js";
 import { RuntimeError, formatError } from "../util/errors.js";
 import { createRuntime } from "./createRuntime.js";
@@ -59,13 +62,21 @@ export async function runDoctor(
       "SELECT json_extract(detail, '$.kind') AS kind, COUNT(*) AS count FROM flags " +
         "WHERE reason = 'unknown-kind' GROUP BY kind ORDER BY count DESC, kind",
     );
-    report.imports = (await engine.query({ target: IMPORT_TARGET, limit: 100 })).entries.map(
-      ({ entry }) => ({ ...(entry.body as unknown as ImportRecord), importedAt: entry.ts }),
-    );
+    report.imports = [];
+    const imports = await engine.query({
+      target: IMPORT_TARGET, kinds: [IMPORT_KIND], client: IMPORT_CLIENT, limit: 100,
+    });
+    for (const { entry } of imports.entries) {
+      if (isImportRecord(entry.body)) {
+        report.imports.push({ ...entry.body, importedAt: entry.ts });
+      } else {
+        report.warnings.push(`Malformed import record ${entry.id}.`);
+      }
+    }
 
     const shellTexts = await engine.select<{ text: string }>(
       "SELECT json_extract(body, '$.text') AS text FROM entries " +
-        "WHERE json_extract(cause, '$.via') = 'cli' AND json_extract(body, '$.text') IS NOT NULL",
+        "WHERE json_extract(cause, '$.via') = 'cli' AND json_type(body, '$.text') = 'text'",
     );
     report.shellDamaged = shellTexts.filter((row) => looksShellDamaged(row.text)).length;
     if (report.shellDamaged > 0) {
@@ -133,6 +144,14 @@ export async function runDoctor(
   } finally {
     await runtime.close();
   }
+}
+
+function isImportRecord(body: EntryBody): body is EntryBody & ImportRecord {
+  const counts = body.counts;
+  return typeof body.host === "string" && typeof body.sourcePath === "string" &&
+    typeof body.sourceDigest === "string" && typeof counts === "object" && counts !== null &&
+    ["projects", "changeSets", "events", "validations"].every((key) =>
+      Number.isSafeInteger((counts as Record<string, unknown>)[key]));
 }
 
 /**

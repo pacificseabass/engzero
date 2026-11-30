@@ -9,6 +9,7 @@ import type { AgentRuntimeConfig } from "../../src/config/configSchema.js";
 import { renderProjectManifestNote } from "../../src/projects/projectManifest.js";
 import { renderChangeSetNote } from "../../src/changeSets/changeSetRenderer.js";
 import { type Runtime, createRuntime, loadRuntime } from "../../src/runtime/createRuntime.js";
+import { formatDoctorReport, runDoctor } from "../../src/runtime/doctor.js";
 import { importStateJsonFile } from "../../src/runtime/importStateJson.js";
 import { createEmptyState } from "../../src/state/stateTypes.js";
 import { JsonStateStore } from "../../src/state/jsonStateStore.js";
@@ -50,6 +51,28 @@ async function createFixture() {
 }
 
 describe("runtime construction", () => {
+  it("keeps doctor usable for open log entries with non-text bodies", async () => {
+    const { rootPath, config } = await createFixture();
+    config.state = { type: "log", path: join(rootPath, "log-state") };
+    const runtime = createRuntime(config);
+    runtimes.push(runtime);
+    await runtime.engine!.emit({ target: "notes/example", kind: "note", cause: { via: "cli" },
+      body: JSON.parse('{"text":12}') });
+    const report = await runDoctor(config);
+    expect(report.shellDamaged).toBe(0);
+  });
+
+  it("reports an invalid import marker without crashing the doctor formatter", async () => {
+    const { rootPath, config } = await createFixture();
+    config.state = { type: "log", path: join(rootPath, "log-state") };
+    const runtime = createRuntime(config, { writer: { client: "import" } });
+    runtimes.push(runtime);
+    const entry = await runtime.engine!.emit({ target: "sys/import", kind: "import", body: {} });
+    const report = await runDoctor(config);
+    expect(formatDoctorReport(report)).toContain(entry.entry.id);
+    expect(report.imports).toEqual([]);
+  });
+
   it("imports the same source bytes it records as completed", async () => {
     const { rootPath, config } = await createFixture();
     const sourcePath = join(rootPath, "original.json");
