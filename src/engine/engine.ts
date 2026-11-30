@@ -616,7 +616,9 @@ export class Engine {
         }
         const read = await this.store.read(ref, known?.nextOffset ?? 0);
         damaged += read.damaged;
-        fresh.push(...read.entries);
+        for (const entry of read.entries) {
+          fresh.push(entry);
+        }
         updates.push({
           writer,
           seqStart: ref.seqStart,
@@ -634,7 +636,9 @@ export class Engine {
     let loadedArchiveKey = archiveKey;
     if (archivesChanged) {
       const { all } = await this.loadSnapshots();
-      fresh.push(...archiveEntries(all, winner));
+      for (const entry of archiveEntries(all, winner)) {
+        fresh.push(entry);
+      }
       loadedArchiveKey = all.filter((s) => s.id !== winner?.id).map((s) => s.id).sort().join(",");
     }
 
@@ -745,7 +749,11 @@ export class Engine {
           continue;
         }
         const read = await this.store.read(ref);
-        entries.push(...read.entries.filter((entry) => entry.seq > covered));
+        for (const entry of read.entries) {
+          if (entry.seq > covered) {
+            entries.push(entry);
+          }
+        }
         progress.push({
           writer,
           seqStart: ref.seqStart,

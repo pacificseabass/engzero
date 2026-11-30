@@ -376,6 +376,21 @@ describe("Engine across processes", () => {
     }
   });
 
+  it("rebuilds a batch above the JavaScript argument limit", async () => {
+    const { engine } = await fixture();
+    const { entry } = await engine.emit({ target: EVENTS, kind: "note" });
+    // Repeated deliveries exercise the size of the read while keeping the index small.
+    const read = vi.spyOn(FsSegmentStore.prototype, "read").mockResolvedValueOnce({
+      entries: Array(160_000).fill(entry), nextOffset: 1, damaged: 0,
+    });
+    try {
+      await engine.rebuild();
+      expect(await engine.count()).toBe(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("rebuilds on demand", async () => {
     const { engine } = await fixture();
     await engine.emit({ target: EVENTS, kind: "note" });
