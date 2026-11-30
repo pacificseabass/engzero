@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import { LogError, WriterCollisionError, formatError, isNodeError } from "../../util/errors.js";
@@ -45,8 +46,6 @@ export type FsSegmentStoreOptions = {
   fsyncIntervalMs?: number;
   /** How long to wait for another process that holds the writer lock. */
   lockTimeoutMs?: number;
-  /** A lock whose owner is gone, or that is older than this, is taken over. */
-  staleLockMs?: number;
 };
 
 const SNAPSHOT_DIR = "__snapshot__";
@@ -113,7 +112,6 @@ export class FsSegmentStore implements WritableSegmentStore {
   private readonly idleCloseMs: number;
   private readonly fsyncIntervalMs: number;
   private readonly lockTimeoutMs: number;
-  private readonly staleLockMs: number;
   private readonly writers = new Map<WriterId, WriterState>();
 
   constructor(options: FsSegmentStoreOptions) {
@@ -125,7 +123,6 @@ export class FsSegmentStore implements WritableSegmentStore {
     this.idleCloseMs = options.idleCloseMs ?? 2000;
     this.fsyncIntervalMs = options.fsyncIntervalMs ?? 50;
     this.lockTimeoutMs = options.lockTimeoutMs ?? 5000;
-    this.staleLockMs = options.staleLockMs ?? 10_000;
   }
 
   async listWriters(): Promise<WriterId[]> {
@@ -591,7 +588,6 @@ export class FsSegmentStore implements WritableSegmentStore {
     for (;;) {
       if (await createLock(path, token)) {
         return async () => {
-          // Leave the lock alone if it was taken over while this process stalled.
           if ((await readFile(path, "utf8").catch(() => null)) === token) {
             await unlinkIfExists(path);
           }
@@ -609,38 +605,45 @@ export class FsSegmentStore implements WritableSegmentStore {
   }
 
   private async takeOverIfStale(path: string): Promise<boolean> {
-    let seen: string;
-    let ageMs: number;
-    try {
-      seen = await readFile(path, "utf8");
-      ageMs = Date.now() - (await stat(path)).mtimeMs;
-    } catch {
-      // Released between the failed create and now.
+    const owner = async () => {
+      try {
+        return await readFile(path, "utf8");
+      } catch (error) {
+        if (isNodeError(error) && error.code === "ENOENT") {
+          return null;
+        }
+        throw error;
+      }
+    };
+    const token = await owner();
+    if (token === null) {
       return true;
     }
-
-    const pid = Number.parseInt(seen, 10);
-    const ownerGone = Number.isInteger(pid) && !isAlive(pid);
-    if (!ownerGone && ageMs < this.staleLockMs) {
+    const pid = Number(token.split(" ")[0]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || isAlive(pid)) {
       return false;
     }
 
-    // Rename first so that only one contender removes the stale lock, then
-    // check that what was moved is the lock that was judged stale.
-    const moved = `${path}.${randomUUID()}`;
+    // Serialize competing reapers with a kernel-released SQLite lock. Once
+    // inside, only unlink the token belonging to the confirmed dead process.
+    // Ordinary appends never open this local recovery database.
+    const guard = new DatabaseSync(join(this.lockDir, "recovery.sqlite"));
     try {
-      await rename(path, moved);
-    } catch {
+      try {
+        guard.exec("BEGIN IMMEDIATE");
+      } catch (error) {
+        if (error instanceof Error && "errcode" in error && error.errcode === 5) {
+          return false;
+        }
+        throw error;
+      }
+      if (await owner() === token) {
+        await unlinkIfExists(path);
+      }
       return true;
+    } finally {
+      guard.close();
     }
-    const taken = await readFile(moved, "utf8").catch(() => "");
-    if (taken !== seen) {
-      // A live lock slipped in between the check and the rename. Put it back.
-      await link(moved, path).catch(() => undefined);
-    }
-    await unlinkIfExists(moved);
-
-    return true;
   }
 }
 

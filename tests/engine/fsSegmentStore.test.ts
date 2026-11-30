@@ -318,7 +318,7 @@ describe("FsSegmentStore writer lock", () => {
     await writeFile(join(lockDir, `${A_DIR}.lock`), "2147483646 dead-owner");
 
     expect((await append(store, "k1")).entry.seq).toBe(1);
-    expect(await readdir(lockDir)).toEqual([]);
+    expect(await readdir(lockDir)).toEqual(["recovery.sqlite"]);
   });
 
   it("gives up with a collision error when a live process keeps the lock", async () => {
@@ -326,6 +326,8 @@ describe("FsSegmentStore writer lock", () => {
     await mkdir(lockDir, { recursive: true });
     await writeFile(join(lockDir, `${A_DIR}.lock`), `${process.pid} held-by-this-test`);
 
+    // A stalled live process may resume at any time.
+    await utimes(join(lockDir, `${A_DIR}.lock`), new Date(0), new Date(0));
     await expect(append(store, "k1")).rejects.toThrow(WriterCollisionError);
   });
 
