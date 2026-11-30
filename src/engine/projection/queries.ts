@@ -172,9 +172,10 @@ export function queryEntries(projection: Projection, query: EntryQuery): EntryPa
       "SELECT clock, writer, seq FROM entries WHERE id = ?",
       query.sinceEntry,
     );
-    if (anchor !== undefined) {
-      add("(e.clock, e.writer, e.seq) > (?, ?, ?)", anchor.clock, anchor.writer, anchor.seq);
+    if (anchor === undefined) {
+      throw new RuntimeError(`Unknown since-entry anchor: ${query.sinceEntry}`, "unknown-entry");
     }
+    add("(e.clock, e.writer, e.seq) > (?, ?, ?)", anchor.clock, anchor.writer, anchor.seq);
   }
   if (query.cursor !== undefined) {
     after(decodeCursor(query.cursor));

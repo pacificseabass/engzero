@@ -541,6 +541,12 @@ describe("projection queries", () => {
     ).toEqual(["a6", "b1", "b2"]);
   });
 
+  it("rejects a missing since-entry anchor", () => {
+    const { projection } = seeded();
+    expect(() => queryEntries(projection, { sinceEntry: "missing", limit: 5 }))
+      .toThrow(/unknown.*entry/i);
+  });
+
   it("rejects a cursor it did not issue", () => {
     const { projection } = seeded();
 
