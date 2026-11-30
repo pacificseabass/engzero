@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
 import { nextClock } from "./clock.js";
@@ -164,7 +165,7 @@ export class Engine {
   private ready: Promise<void> | null = null;
   private openingSync: SyncResult | null = null;
   private queue: Promise<unknown> = Promise.resolve();
-  private notifying = 0;
+  private readonly notification = new AsyncLocalStorage<{ active: boolean }>();
   /** Highest index row `poll` has looked at. */
   private seenRow = 0;
   /** Entries above `seenRow` that listeners have already been told about. */
@@ -511,6 +512,9 @@ export class Engine {
 
   /** Close this writer's open segment and the index. */
   async close(): Promise<void> {
+    if (this.notification.getStore()?.active) {
+      throw new Error("A change listener cannot close this engine.");
+    }
     await this.queue.catch(() => undefined);
     await this.store.close();
     this.projection.close();
@@ -519,7 +523,7 @@ export class Engine {
 
   /** Open the index and catch up with the log, once per process. */
   private prepare(): Promise<void> {
-    if (this.notifying > 0) {
+    if (this.notification.getStore()?.active) {
       // A listener is reading what it was just told about. The projection is
       // open and consistent at this point, and waiting for the catch-up that
       // is notifying it would wait on itself.
@@ -540,6 +544,9 @@ export class Engine {
   }
 
   private serialize<T>(task: () => Promise<T>): Promise<T> {
+    if (this.notification.getStore()?.active) {
+      return Promise.reject(new Error("A change listener may only read from this engine."));
+    }
     const run = this.queue.then(task, task);
     this.queue = run.catch(() => undefined);
 
@@ -871,17 +878,17 @@ export class Engine {
       return;
     }
     let failure: unknown;
-    this.notifying += 1;
+    const context = { active: true };
     try {
       for (const listener of this.listeners) {
         try {
-          await listener(change);
+          await this.notification.run(context, listener, change);
         } catch (error) {
           failure ??= error;
         }
       }
     } finally {
-      this.notifying -= 1;
+      context.active = false;
     }
     if (failure !== undefined) {
       throw failure;

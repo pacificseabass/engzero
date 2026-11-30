@@ -154,6 +154,21 @@ describe("Engine.emit", () => {
     expect(await engine.conflicts()).toEqual([]);
   });
 
+  it("rejects a queued operation from its listener without blocking the engine", async () => {
+    const { engine } = await fixture();
+    const stop = engine.onChange(async () => {
+      stop();
+      expect(await engine.count()).toBe(1);
+      await Promise.race([
+        engine.sync(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("deadlock")), 250)),
+      ]);
+    });
+    await expect(engine.emit({ target: EVENTS, kind: "note" })).rejects.toThrow(/listener/);
+    await engine.emit({ target: EVENTS, kind: "note" });
+    expect(await engine.count()).toBe(2);
+  });
+
   it("tells listeners what changed, and rethrows their failure after the write", async () => {
     const { engine } = await fixture();
     const changes: EngineChange[] = [];
