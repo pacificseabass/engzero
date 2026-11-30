@@ -138,10 +138,10 @@ export class FsSegmentStore implements WritableSegmentStore {
   }
 
   async stamp(writer: WriterId): Promise<string> {
-    // Creating, renaming or deleting a file changes its directory's mtime.
-    const info = await statOrNull(this.writerDir(writer));
-
-    return info === null ? "" : String(info.mtimeMs);
+    // File sync may expose a prefix ending exactly on a line boundary.
+    // Extending that closed file need not change the directory's mtime.
+    const refs = await this.listSegments(writer);
+    return refs.map((ref) => `${ref.seqStart}:${ref.open ? "open" : ref.size}`).join(",");
   }
 
   async listSegments(writer: WriterId, sinceSeq = 0): Promise<SegmentRef[]> {

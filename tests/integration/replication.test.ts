@@ -273,7 +273,7 @@ describe("two machines syncing a log directory", () => {
     expect(await third.engine.flags({ reason: "unknown-parent" })).toEqual([]);
   });
 
-  it("picks up the rest of a file that was only partly there when it was folded", async () => {
+  it.each(["mid-line", "newline"])("picks up a partial file ending at %s", async (cut) => {
     const { machines: m } = await machines(["beelink", "laptop"]);
     const beelink = m.beelink!;
     const laptop = m.laptop!;
@@ -290,6 +290,11 @@ describe("two machines syncing a log directory", () => {
     // Half the file is there when the laptop folds: a cut-off last line and
     // everything after it are missing.
     await deliverPartial(beelink.sync, laptop.sync, segment as string, 0.5);
+    if (cut === "newline") {
+      const path = join(laptop.paths.log, segment!);
+      const bytes = await readFile(path);
+      await writeFile(path, bytes.subarray(0, bytes.lastIndexOf(10) + 1));
+    }
     const away = laptop.open();
     await away.engine.sync();
     const partial = (await away.changeSets.get(created.id))?.eventCount ?? 0;
