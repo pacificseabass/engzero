@@ -664,12 +664,13 @@ describe("engzero sync watch", () => {
       .poll(() => stdout, { timeout: 20_000 })
       .toContain("Watching the log as daemon:sync:watcher@alpha. Press Ctrl-C to stop.\n");
 
-    // Another process writes. The watcher was not told, and still sees it.
-    await json("change-set", "event", created.id, "--message", "seen by the watcher");
-    await new Promise((resolve) => setTimeout(resolve, 500));
-
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-    child.kill("SIGTERM");
-    expect(await exited).toBe(0);
+    try {
+      await json("change-set", "event", created.id, "--message", "seen by the watcher");
+      await expect.poll(() => stdout, { timeout: 3000 }).toContain("Synced: 1 new entry");
+    } finally {
+      child.kill("SIGTERM");
+      expect(await exited).toBe(0);
+    }
   }, 120_000);
 });

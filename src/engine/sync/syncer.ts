@@ -85,9 +85,10 @@ export class Syncer {
             await this.engine.tidy(this.idleCloseMs);
           }
           const result = await this.engine.sync();
-          await this.engine.poll();
-          if (result.entries > 0 || result.refolded || result.rebased > 0) {
-            this.options.onSync?.(result);
+          const polled = await this.engine.poll();
+          const entries = result.entries + polled;
+          if (entries > 0 || result.refolded || result.rebased > 0) {
+            this.options.onSync?.({ ...result, entries });
           }
         } catch (error) {
           this.options.onError?.(error);

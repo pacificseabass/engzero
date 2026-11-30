@@ -59,19 +59,22 @@ export function addSyncSubcommands(program: Command): void {
         );
       }
       const ez = await openEngzero();
-      const stop = ez.watch({
-        intervalMs: Math.round(seconds * 1000),
-        onSync: (result) => console.log(formatSyncResult(result)),
-        onError: (error) => console.error(`sync failed: ${formatError(error)}`),
-      });
-      console.log(`Watching the log as ${ez.writer}. Press Ctrl-C to stop.`);
-
-      await new Promise<void>((resolve) => {
-        process.once("SIGINT", resolve);
-        process.once("SIGTERM", resolve);
-      });
-      await stop();
-      await ez.close();
+      try {
+        await ez.sync();
+        const stop = ez.watch({
+          intervalMs: Math.round(seconds * 1000),
+          onSync: (result) => console.log(formatSyncResult(result)),
+          onError: (error) => console.error(`sync failed: ${formatError(error)}`),
+        });
+        console.log(`Watching the log as ${ez.writer}. Press Ctrl-C to stop.`);
+        await new Promise<void>((resolve) => {
+          process.once("SIGINT", resolve);
+          process.once("SIGTERM", resolve);
+        });
+        await stop();
+      } finally {
+        await ez.close();
+      }
     });
 
   sync
