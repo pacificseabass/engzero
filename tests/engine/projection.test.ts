@@ -224,6 +224,20 @@ describe("projection lifecycle", () => {
     expect(projection.apply([entry])).toMatchObject({ applied: 0, dirty: true });
   });
 
+  it("retries initialization after a schema error", () => {
+    const schema = ["invalid SQL"];
+    const rules = new RuleRegistry([{
+      prefix: "test", version: "1", apply() {},
+      tables: { schema, names: [], onDoc() {} },
+    }]);
+    const projection = new Projection({ path: ":memory:", rules });
+    projections.push(projection);
+    expect(() => projection.open()).toThrow();
+    schema.length = 0;
+    projection.open();
+    expect(projection.isDirty()).toBe(true);
+  });
+
   it("creates a private file and keeps state across reopen", async () => {
     const { path, open } = await fileFixture();
     const { entries } = randomLog(61, 40);

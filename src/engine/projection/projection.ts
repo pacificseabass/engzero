@@ -123,27 +123,32 @@ export class Projection {
 
     const db = new DatabaseSync(this.path);
     this.db = db;
-    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-    if (this.path !== ":memory:") {
-      db.exec("PRAGMA journal_mode = WAL");
-      db.exec("PRAGMA synchronous = NORMAL");
-    }
+    try {
+      db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+      if (this.path !== ":memory:") {
+        db.exec("PRAGMA journal_mode = WAL");
+        db.exec("PRAGMA synchronous = NORMAL");
+      }
 
-    this.transaction(() => {
-      for (const statement of this.schema()) {
-        db.exec(statement);
-      }
-      if (
-        this.getMeta("schema_version") !== SCHEMA_VERSION ||
-        this.getMeta("rules_version") !== this.rules.version
-      ) {
-        // State folded under another schema or other rules cannot be reused.
-        this.clear();
-        this.setMeta("schema_version", SCHEMA_VERSION);
-        this.setMeta("rules_version", this.rules.version);
-        this.setMeta("dirty", "1");
-      }
-    });
+      this.transaction(() => {
+        for (const statement of this.schema()) {
+          db.exec(statement);
+        }
+        if (
+          this.getMeta("schema_version") !== SCHEMA_VERSION ||
+          this.getMeta("rules_version") !== this.rules.version
+        ) {
+          // State folded under another schema or other rules cannot be reused.
+          this.clear();
+          this.setMeta("schema_version", SCHEMA_VERSION);
+          this.setMeta("rules_version", this.rules.version);
+          this.setMeta("dirty", "1");
+        }
+      });
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
   close(): void {
