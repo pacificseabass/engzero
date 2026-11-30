@@ -3,7 +3,7 @@ import type {
   ChangeSetEvent as LegacyEvent,
   ValidationRecord as LegacyValidation,
 } from "../../changeSets/changeSetTypes.js";
-import { sha256Hex } from "../../engine/canonical.js";
+import { canonicalJson, sha256Hex } from "../../engine/canonical.js";
 import type { EmitInput, Engine } from "../../engine/engine.js";
 import type { EntryBody } from "../../engine/entry.js";
 import type { ProjectManifest } from "../../projects/projectTypes.js";
@@ -209,12 +209,28 @@ async function importChangeSet(
 ): Promise<void> {
   const id = changeSet.id;
   const existingDoc = await engine.doc<ChangeSetDoc>(changeSetKey(id));
-  const imported = await importedEvents(engine, id);
-  // History both machines share was already imported by the other one.
-  const importedElsewhere = (eventId: string | undefined): boolean => {
-    const writer = eventId === undefined ? undefined : imported.get(eventId);
-
-    return writer !== undefined && writer !== engine.writer;
+  const prior = await engine.select<{
+    id: string; kind: string; ts: string; message: string; data: string | null;
+  }>(
+    "SELECT json_extract(body, '$.eventId') AS id, kind, action_ts AS ts, " +
+      "json_extract(body, '$.text') AS message, body -> '$.data' AS data " +
+      "FROM entries WHERE scope = ? AND client = ? AND writer <> ? " +
+      "AND json_type(body, '$.eventId') = 'text'",
+    changeSetKey(id), IMPORT_CLIENT, engine.writer,
+  );
+  const shared = new Map<string, number>();
+  for (const row of prior) {
+    const key = canonicalJson([row.id, row.kind, row.ts, row.message, JSON.parse(row.data ?? "null")]);
+    shared.set(key, (shared.get(key) ?? 0) + 1);
+  }
+  const importedElsewhere = (event: LegacyEvent): boolean => {
+    const key = canonicalJson([event.id, event.type, event.timestamp, event.message, event.data ?? null]);
+    const count = shared.get(key) ?? 0;
+    if (count === 0) {
+      return false;
+    }
+    shared.set(key, count - 1);
+    return true;
   };
   const orphanRoot = mergingWithAnotherMachine && existingDoc === undefined;
   if (orphanRoot) {
@@ -222,7 +238,7 @@ async function importChangeSet(
   }
 
   const created = changeSet.events.find((event) => event.type === "created");
-  if (!importedElsewhere(created?.id)) {
+  if (created === undefined || !importedElsewhere(created)) {
     await emit({
       target: ledgerTarget(id, "meta"),
       kind: "created",
@@ -256,15 +272,6 @@ async function importChangeSet(
     if (event === created) {
       continue;
     }
-    if (importedElsewhere(event.id)) {
-      const validation = pairValidation(event, unpaired);
-      if (validation !== undefined) {
-        unpaired.delete(validation);
-      }
-      continue;
-    }
-
-    const mapped = mapEvent(event, unpaired);
     let idemKey = `${id}:${event.id}`;
     // Event ids are short and random. A repeat within one change set must
     // not be mistaken for a retry.
@@ -272,6 +279,10 @@ async function importChangeSet(
       idemKey = `${id}:${event.id}#${n}`;
     }
     seenKeys.add(idemKey);
+    const mapped = mapEvent(event, unpaired);
+    if (importedElsewhere(event)) {
+      continue;
+    }
 
     const entry = await emit({
       target: ledgerTarget(id, mapped.leaf),
@@ -535,22 +546,9 @@ function missingItems(wanted: readonly string[], have: readonly string[]): strin
   return missing;
 }
 
-/** Old event ids already in the log under this change set, and who imported each. */
-function importedEvents(engine: Engine, changeSetId: string): Promise<Map<string, string>> {
-  return importedIds(engine, changeSetId, "eventId");
-}
-
-function importedValidations(engine: Engine, changeSetId: string): Promise<Map<string, string>> {
-  return importedIds(engine, changeSetId, "validationId");
-}
-
-async function importedIds(
-  engine: Engine,
-  changeSetId: string,
-  field: "eventId" | "validationId",
-): Promise<Map<string, string>> {
+async function importedValidations(engine: Engine, changeSetId: string): Promise<Map<string, string>> {
   const rows = await engine.select<{ original: string | null; writer: string }>(
-    `SELECT json_extract(body, '$.${field}') AS original, writer FROM entries WHERE scope = ?`,
+    "SELECT json_extract(body, '$.validationId') AS original, writer FROM entries WHERE scope = ?",
     changeSetKey(changeSetId),
   );
   const writers = new Map<string, string>();

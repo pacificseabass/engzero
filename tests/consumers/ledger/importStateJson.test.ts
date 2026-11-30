@@ -262,6 +262,19 @@ describe("importStateJson", () => {
     expect(imported?.events.map((event) => event.message)).toContain("Build failed once");
   });
 
+  it("preserves distinct events on two hosts even if the short ids collide", async () => {
+    const { state, ids, importFrom, changeSets, engine } = await setup();
+    await importFrom(state, "alpha");
+    const busy = state.changeSets[ids.busy]!;
+    const first = busy.events.find((event) => event.type === "failure_recorded")!;
+    busy.events.push({ ...first, message: "A different failure on beta" });
+    await importFrom(state, "beta");
+    const imported = await changeSets.get(busy.id, { all: true });
+    expect(imported?.events.filter((event) => event.id === first.id).map((event) => event.message))
+      .toEqual([first.message, "A different failure on beta"]);
+    expect((await verifyStateJson(engine, state)).ok).toBe(true);
+  });
+
   it("merges a second machine's file without repeating shared history", async () => {
     const { state, ids, importFrom, changeSets, engine } = await setup();
     await importFrom(state, "alpha");
