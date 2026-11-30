@@ -8,6 +8,7 @@ import {
   IMPORT_SESSION,
   IMPORT_TARGET,
   differingFields,
+  verifyStateJson,
   importStateJson,
 } from "../../../src/consumers/ledger/importStateJson.js";
 import type { ChangeSet } from "../../../src/consumers/ledger/ledgerTypes.js";
@@ -296,6 +297,16 @@ describe("importStateJson", () => {
     expect((await changeSets.get(only.id))?.events[0]?.flags).toEqual(["orphan-root"]);
     // Nothing from the first import was flagged as an orphan.
     expect((await changeSets.get(ids.closed))?.events[0]?.flags).toBeUndefined();
+  });
+
+  it("fails verification when one occurrence of an event id is missing", async () => {
+    const { state, ids, importFrom, engine } = await setup();
+    await importFrom(state, "alpha");
+    const busy = state.changeSets[ids.busy]!;
+    busy.events.push({ ...busy.events[0]!, message: "A second occurrence" });
+    const result = await verifyStateJson(engine, state);
+    expect(result.events.found).toBe(result.events.source - 1);
+    expect(result.ok).toBe(false);
   });
 
   it("reports the fields that do not match", () => {

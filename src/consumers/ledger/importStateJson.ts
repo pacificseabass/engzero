@@ -625,16 +625,24 @@ export async function verifyStateJson(
 
   for (const changeSet of Object.values(state.changeSets)) {
     const doc = await engine.doc<ChangeSetDoc>(changeSetKey(changeSet.id));
-    const events = await importedEvents(engine, changeSet.id);
+    const counts = await engine.select<{ id: string; n: number }>(
+      "SELECT json_extract(body, '$.eventId') AS id, COUNT(*) AS n FROM entries " +
+        "WHERE scope = ? GROUP BY json_extract(body, '$.eventId')",
+      changeSetKey(changeSet.id),
+    );
+    const events = new Map(counts.map(({ id, n }) => [id, n]));
     const validations = await importedValidations(engine, changeSet.id);
 
     result.changeSets.source += 1;
     result.changeSets.found += doc === undefined ? 0 : 1;
     result.events.source += changeSet.events.length;
-    result.events.found += new Set(
-      changeSet.events.map((event) => event.id).filter((id) => events.has(id)),
-    ).size;
-    result.validations.source += changeSet.testsRun.length;
+    for (const event of changeSet.events) {
+      const remaining = events.get(event.id) ?? 0;
+      if (remaining > 0) {
+        result.events.found += 1;
+        events.set(event.id, remaining - 1);
+      }
+    }
     result.validations.found += changeSet.testsRun.filter((validation) =>
       validations.has(validation.id),
     ).length;
@@ -645,12 +653,10 @@ export async function verifyStateJson(
     }
   }
 
-  // Event ids can repeat within a change set, so found may be lower than
-  // source there without anything being missing. A field mismatch is the
-  // reliable sign of loss; the counts say where to look.
   result.ok =
     result.mismatches.length === 0 &&
     result.changeSets.found === result.changeSets.source &&
+    result.events.found === result.events.source &&
     result.validations.found === result.validations.source;
 
   return result;
