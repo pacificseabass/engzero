@@ -10,8 +10,8 @@ import {
 } from "../consumers/ledger/importStateJson.js";
 import { LedgerNotes } from "../consumers/ledger/ledgerNotes.js";
 import { formatWriterId, resolveWriterIdentity } from "../engine/writer.js";
-import { JsonStateStore } from "../state/jsonStateStore.js";
-import { ConfigError, RuntimeError, formatError } from "../util/errors.js";
+import type { AgentRuntimeState } from "../state/stateTypes.js";
+import { ConfigError, RuntimeError, StateStoreError, formatError } from "../util/errors.js";
 import { VaultRegistry } from "../vaults/vaultRegistry.js";
 import { createEngine } from "./createRuntime.js";
 
@@ -59,7 +59,7 @@ export async function importStateJsonFile(
       { cause: error },
     );
   }
-  const state = await new JsonStateStore(sourcePath).load();
+  const state = parseImportSource(sourceText, sourcePath);
 
   const identity = {
     client: IMPORT_CLIENT,
@@ -100,4 +100,31 @@ export async function importStateJsonFile(
   } finally {
     await engine.close();
   }
+}
+
+/** Decode the version-1 export from the exact bytes used for the completion record. */
+function parseImportSource(text: string, path: string): AgentRuntimeState {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new StateStoreError(
+      `State store at ${path} contains invalid JSON: ${formatError(error)}`,
+      "state-invalid-json", { cause: error },
+    );
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new StateStoreError(`State store at ${path} must contain an object.`);
+  }
+  const state = value as Partial<AgentRuntimeState>;
+  if (state.version !== 1) {
+    throw new StateStoreError(`Unsupported state version in ${path}: ${String(state.version)}`);
+  }
+  for (const key of ["projects", "changeSets", "memoryUpdates"] as const) {
+    const records = state[key];
+    if (typeof records !== "object" || records === null || Array.isArray(records)) {
+      throw new StateStoreError(`State store at ${path} has invalid ${key}.`);
+    }
+  }
+  return state as AgentRuntimeState;
 }

@@ -9,6 +9,8 @@ import type { AgentRuntimeConfig } from "../../src/config/configSchema.js";
 import { renderProjectManifestNote } from "../../src/projects/projectManifest.js";
 import { renderChangeSetNote } from "../../src/changeSets/changeSetRenderer.js";
 import { type Runtime, createRuntime, loadRuntime } from "../../src/runtime/createRuntime.js";
+import { importStateJsonFile } from "../../src/runtime/importStateJson.js";
+import { createEmptyState } from "../../src/state/stateTypes.js";
 import { JsonStateStore } from "../../src/state/jsonStateStore.js";
 
 const tempDirs: string[] = [];
@@ -48,6 +50,24 @@ async function createFixture() {
 }
 
 describe("runtime construction", () => {
+  it("imports the same source bytes it records as completed", async () => {
+    const { rootPath, config } = await createFixture();
+    const sourcePath = join(rootPath, "original.json");
+    const state = { ...createEmptyState(), memoryUpdates: { one: { id: "one", summary: "Keep me" } } };
+    await writeFile(sourcePath, JSON.stringify(state));
+    const load = JsonStateStore.prototype.load;
+    vi.spyOn(JsonStateStore.prototype, "load").mockImplementationOnce(async function (this: JsonStateStore) {
+      // Model an atomic replacement between reading the digest and reopening the file.
+      await writeFile(sourcePath, JSON.stringify(createEmptyState()));
+      return load.call(this);
+    });
+
+    const result = await importStateJsonFile({
+      ...config, state: { type: "log", path: join(rootPath, "log-state") },
+    }, sourcePath);
+    expect(result.report.written.entries).toBe(2); // The memory reference and the completion record.
+  });
+
   it("assembles and loads runtimes without writing files, probing vaults, or logging", async () => {
     const { rootPath, configPath, config } = await createFixture();
     const output = ["log", "error", "warn", "info", "debug"] as const;
