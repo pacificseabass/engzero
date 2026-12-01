@@ -48,6 +48,19 @@ Config lives at `~/.config/engzero/config.yaml`; state defaults to
 
 ## Event log (opt-in)
 
+Everything in this section is in the `0.2.0-alpha.0` pre-release and is not in 0.1.1.
+Install the pre-release by its version:
+
+```sh
+npm install --global --ignore-scripts engzero@0.2.0-alpha.0
+```
+
+It is a pre-release because the event log is new. It is tested and has been reviewed, but
+it has not yet been used as anyone's working store. With the default `state.json` store
+the pre-release reads and writes the same file as 0.1.1, and importing into the log does
+not change that file. [CHANGELOG.md](CHANGELOG.md) lists what is new and what to know
+before relying on it.
+
 State can live in an append-only event log instead of a single `state.json`. A
 write then costs one entry, not a rewrite of the file. Every entry records who
 wrote it and from where, reads are paged, and nothing is refused: an unknown
@@ -141,9 +154,9 @@ start of every session, add `engzero who` to the harness's session-start hook.
 
 ### Writing without shell quoting
 
-Text passed as a shell argument is at the mercy of the shell. Every mutating
-command also reads its values as one JSON object on stdin, which is the
-recommended way to pass anything longer than a word:
+Text passed as a shell argument is at the mercy of the shell. Every `project`
+and `change-set` command that writes also reads its values as one JSON object
+on stdin, which is the recommended way to pass anything longer than a word:
 
 ```sh
 echo '{"message": "He said \"no\" and $HOME stayed as written", "type": "decision"}' \
@@ -194,3 +207,6 @@ runs this clean build through `prepack`. The npm archive includes only `dist`,
 the package manifest, README, licence, and notice; local settings, source, tests,
 and the website are excluded. Inspect the archive with `npm pack --dry-run`
 before publishing a new version.
+
+Publish a pre-release with `npm publish --tag alpha`, so that `npm install engzero`
+keeps giving the last stable release.

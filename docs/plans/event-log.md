@@ -1,9 +1,10 @@
 # Plan: engzero event log
 
 Status: M0 to M4 implemented (2026-11-26), except the steps that need a person or a
-release, reviewed commit by commit (2026-11-29) and merged to `main` (2026-11-30). No
-release has been cut. See "Where this stands" below. The steps further down are the plan
-as written before the work; where the build differs, the next three sections say how.
+release, reviewed commit by commit (2026-11-29) and merged to `main` (2026-11-30). The
+first version that carries this work is the pre-release `0.2.0-alpha.0`. See "Where this
+stands" below. The steps further down are the plan as written before the work; where the
+build differs, the next three sections say how.
 
 Implements `engzero-event-log-prd.md` (v0.3) and `engzero-event-log-design.md` (draft
 2026-11-06). The milestones are the PRD's; this plan breaks each one into steps that can
@@ -19,9 +20,9 @@ the design defers both to their own design documents.
 | :---- | :---- | :---- |
 | M0 harness and CI | Done | Without the Python prototypes. See below. |
 | M1a.1 to M1a.7 | Done | |
-| M1a.8 | Code done | No release was cut, and the week of dogfooding and the check against the real imported corpus are still to do. |
+| M1a.8 | Code done | Versioned `0.2.0-alpha.0`. The week of dogfooding and the check against a real corpus at the evidence scale are still to do. |
 | M1b.1 to M1b.3 | Done | |
-| M1b.4 | Partly | README done. `setup` offers `--state-type log` but still defaults to `json`. No release, no `.mcp.json`, site not touched. |
+| M1b.4 | Partly | README done. `setup` offers `--state-type log` but still defaults to `json`. No 0.2.0 release, no `.mcp.json`, site not touched. |
 | M2.1 to M2.4 | Done | |
 | M3.1 to M3.4 | Done | Automatic compaction is by cadence only. The 50 MB trigger is not implemented. |
 | M4.1 to M4.3 | Done | |
