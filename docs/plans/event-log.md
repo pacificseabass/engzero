@@ -1,9 +1,9 @@
 # Plan: engzero event log
 
-Status: M0 to M4 implemented on branch `feat/event-log` (2026-11-26), except the steps
-that need a person or a release, and reviewed commit by commit (2026-11-29). See "Where
-this stands" below. The steps further down are the plan as written before the work; where
-the build differs, the next three sections say how.
+Status: M0 to M4 implemented (2026-11-26), except the steps that need a person or a
+release, reviewed commit by commit (2026-11-29) and merged to `main` (2026-11-30). No
+release has been cut. See "Where this stands" below. The steps further down are the plan
+as written before the work; where the build differs, the next three sections say how.
 
 Implements `engzero-event-log-prd.md` (v0.3) and `engzero-event-log-design.md` (draft
 2026-11-06). The milestones are the PRD's; this plan breaks each one into steps that can
@@ -29,8 +29,8 @@ the design defers both to their own design documents.
 | M4.5 | Not done | The JSON store is still there, on purpose. Removing it is a release decision for after the other machines have imported. |
 
 Verification: `pnpm test` (583 tests; 535 before the review), `pnpm test:property` (the
-oracle suite at the PRD's full ranges over 120 seeds) and `pnpm build` pass. CI is set up
-to run all three, and has not run yet because the branch has not been pushed.
+oracle suite at the PRD's full ranges over 120 seeds) and `pnpm build` pass. CI runs all
+three on pull requests and on `main`; its first run, on the merge to `main`, passed.
 
 Not built: Git hooks as a reference consumer, MCP resources, latency percentiles in
 `doctor`, and everything in M5 and M6.
