@@ -159,4 +159,33 @@ describe("captureCause", () => {
 
     expect((await captureCause({ cwd: dir })).branch).toBeUndefined();
   });
+
+  it("sees a checkout and a commit once an earlier read has aged out", async () => {
+    const repo = await tempDir();
+    git(repo, "init", "--quiet", "--initial-branch", "feature-x");
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "first");
+    const before = await captureCause({ cwd: repo, timeoutMs: 5000 });
+
+    git(repo, "checkout", "--quiet", "-b", "feature-y");
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "second");
+    const after = await captureCause({ cwd: repo, timeoutMs: 5000, maxAgeMs: 0 });
+
+    expect(before.branch).toBe("feature-x");
+    expect(after.branch).toBe("feature-y");
+    expect(after.sha).toBe(git(repo, "rev-parse", "HEAD"));
+    expect(after.sha).not.toBe(before.sha);
+  });
+
+  it("reuses a recent read, so a burst of writes asks git once", async () => {
+    const repo = await tempDir();
+    git(repo, "init", "--quiet", "--initial-branch", "feature-x");
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "first");
+    const first = await captureCause({ cwd: repo, timeoutMs: 5000 });
+
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "second");
+    const second = await captureCause({ cwd: repo, timeoutMs: 5000, maxAgeMs: 60_000 });
+
+    expect(second.sha).toBe(first.sha);
+    expect(second.sha).not.toBe(git(repo, "rev-parse", "HEAD"));
+  });
 });

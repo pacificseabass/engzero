@@ -19,6 +19,12 @@ export type ResolveWriterOptions = {
 };
 
 const CAUSE_TIMEOUT_MS = 200;
+/**
+ * How long one read of git is reused. Long enough that a burst of writes asks
+ * git once, short enough that a write made after a checkout or a commit is
+ * very unlikely to carry the one before it.
+ */
+const CAUSE_MAX_AGE_MS = 1000;
 const WRITER_ID = /^[A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)+@[A-Za-z0-9._-]+$/;
 const SAFE_COMPONENT = /[^A-Za-z0-9._-]+/g;
 
@@ -98,24 +104,37 @@ export function writerFromDirName(name: string): WriterId | null {
   return !name.includes(":") && WRITER_ID.test(writer) ? writer : null;
 }
 
-const causeCache = new Map<string, Promise<Cause>>();
+type CachedCause = { cause: Promise<Cause>; readAt: number };
+
+const causeCache = new Map<string, CachedCause>();
 
 /**
  * Where this process is working: cwd, and branch, commit and worktree when it
  * is inside a git repository. Git gets a short budget so a slow or missing
- * repository never holds up a write. Cached per directory for the process.
+ * repository never holds up a write.
+ *
+ * One read is reused for `maxAgeMs` per directory and then taken again. A
+ * process that outlives a checkout or a commit, such as the MCP server or the
+ * sync watcher, would otherwise stamp every later entry with the branch and
+ * commit it started on. Age is measured on the monotonic clock, so a step of
+ * the wall clock cannot keep an old read alive.
  */
 export function captureCause(
-  options: { cwd?: string; timeoutMs?: number } = {},
+  options: { cwd?: string; timeoutMs?: number; maxAgeMs?: number } = {},
 ): Promise<Cause> {
   const cwd = options.cwd ?? process.cwd();
-  let cause = causeCache.get(cwd);
-  if (cause === undefined) {
-    cause = readGitCause(cwd, options.timeoutMs ?? CAUSE_TIMEOUT_MS);
-    causeCache.set(cwd, cause);
+  const maxAgeMs = options.maxAgeMs ?? CAUSE_MAX_AGE_MS;
+  const now = performance.now();
+  let cached = causeCache.get(cwd);
+  if (cached === undefined || now - cached.readAt >= maxAgeMs) {
+    cached = {
+      cause: readGitCause(cwd, options.timeoutMs ?? CAUSE_TIMEOUT_MS),
+      readAt: now,
+    };
+    causeCache.set(cwd, cached);
   }
 
-  return cause.then((found) => ({ ...found }));
+  return cached.cause.then((found) => ({ ...found }));
 }
 
 function readGitCause(cwd: string, timeoutMs: number): Promise<Cause> {
