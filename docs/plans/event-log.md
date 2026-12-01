@@ -1,9 +1,9 @@
 # Plan: engzero event log
 
 Status: M0 to M4 implemented on branch `feat/event-log` (2026-11-26), except the steps
-that need a person or a release. See "Where this stands" below. The steps further down
-are the plan as written before the work; where the build differs, the next two sections
-say how.
+that need a person or a release, and reviewed commit by commit (2026-11-29). See "Where
+this stands" below. The steps further down are the plan as written before the work; where
+the build differs, the next three sections say how.
 
 Implements `engzero-event-log-prd.md` (v0.3) and `engzero-event-log-design.md` (draft
 2026-11-06). The milestones are the PRD's; this plan breaks each one into steps that can
@@ -28,8 +28,9 @@ the design defers both to their own design documents.
 | M4.4 | Doc done | `docs/sync-syncthing.md`. Nothing has been run against real Syncthing on two machines. |
 | M4.5 | Not done | The JSON store is still there, on purpose. Removing it is a release decision for after the other machines have imported. |
 
-Verification: `pnpm test` (535 tests), `pnpm test:property` (the oracle suite at the PRD's
-full ranges over 120 seeds) and `pnpm build` pass. CI runs all three.
+Verification: `pnpm test` (583 tests; 535 before the review), `pnpm test:property` (the
+oracle suite at the PRD's full ranges over 120 seeds) and `pnpm build` pass. CI is set up
+to run all three, and has not run yet because the branch has not been pushed.
 
 Not built: Git hooks as a reference consumer, MCP resources, latency percentiles in
 `doctor`, and everything in M5 and M6.
@@ -80,6 +81,62 @@ All eight recommendations under "Decisions to make first" were taken. Beyond tho
    grow with history.
 10. **A writer's newest segment is never pruned**, because its next sequence number is
     recovered from it. That leaves one small file per past session.
+11. **The git cause is reused for one second, not for the life of the process.** The
+    design caches it per process. The MCP server and the sync watcher outlive a checkout
+    or a commit, and would have stamped every later entry with the branch and commit they
+    started on. Added after the review.
+
+## After the review
+
+The branch was reviewed commit by commit on 2026-11-29. The review added 48 commits,
+`215dd99..3fbd50d`, and each names the commit it corrects. The sections above describe the
+branch before the review; this one says what changed.
+
+**The most serious finding.** Compaction could lose durable history. A sync tool could
+replace a snapshot the engine had already cached; compaction trusted the file name, deleted
+the last raw copy, and a fresh index could not recover the entry. Compaction now republishes
+the complete snapshot before it deletes anything (`a10959a`).
+
+**Other fixes, by area.**
+
+- Segments and locks: a live lock could be taken over on age alone, a writer shared by two
+  processes could give a later entry an earlier clock, and an invalid entry could reach
+  disk.
+- Projection: incremental apply and rebuild disagreed about an entry that names itself as
+  its parent, and a stale segment scan could overwrite a write already acknowledged.
+- Prune: a partly delivered segment that ended on a line boundary could be deleted.
+- Importer and `doctor`: replaying a completed import on another machine wrote extra
+  entries, and `doctor` could certify an import that was missing an event.
+- SDK, MCP and CLI: a failed catch-up no longer lets an MCP tool write, and malformed
+  optional fields in JSON input are rejected before the write.
+- Leases: a renewal can no longer be shortened by a backward step of the wall clock.
+- Sync: `sync watch` from the built CLI exited as soon as it printed that it was ready.
+
+**What changed on disk and in the API.** The index schema is version 3 and the lock
+directory holds `recovery.sqlite`. Both are local, and an existing index rebuilds itself.
+The lease rule version is 2, so state folded under version 1 is folded again. The
+replicated segment and snapshot layouts, entry id derivation, SDK signatures and CLI flags
+are unchanged. Two behaviours differ: `emit` rejects when an asynchronous subscriber fails
+after the entry is stored, and a change listener that tries a queued write on the same
+engine gets an error.
+
+**Open after the review.**
+
+- Two machines that each import the same `state.json` before either sees the other will
+  hold that history twice after they sync, because imported entry ids are scoped to the
+  importing machine. `docs/sync-syncthing.md` says to import one machine at a time. This
+  needs a design decision before a second machine joins.
+- The reviewer disagrees with departure 1. The unpruned oracle shares ordering and fold
+  code with the implementation, so a mistake common to both passes on both sides. A
+  reference fold that shares no code with `src/engine` would close that gap.
+- Two fixes rest partly on reasoning: two stale-lock reapers removing a replacement lock
+  was not reproduced, and no power loss was induced between a snapshot rename and the
+  deletion that follows it.
+- The reviewer inspected all 21 commits and checked each finding against the tip, but did
+  not read every diff line by line or confirm that every test fails when the behaviour it
+  names breaks.
+
+Known limits are kept current in `docs/sync-syncthing.md`.
 
 ## Ground rules for every step
 
