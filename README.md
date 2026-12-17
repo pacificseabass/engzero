@@ -48,11 +48,11 @@ Config lives at `~/.config/engzero/config.yaml`; state defaults to
 
 ## Event log (opt-in)
 
-Everything in this section is in the `0.2.0-alpha.0` pre-release and is not in 0.1.1.
+Everything in this section is in the `0.2.0-alpha.1` pre-release and is not in 0.1.1.
 Install the pre-release by its version:
 
 ```sh
-npm install --global --ignore-scripts engzero@0.2.0-alpha.0
+npm install --global --ignore-scripts engzero@0.2.0-alpha.1
 ```
 
 It is a pre-release because the event log is new. It is tested and has been reviewed, but

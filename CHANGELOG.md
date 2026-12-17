@@ -1,13 +1,26 @@
 # Changelog
 
-## 0.2.0-alpha.0 (2026-11-30)
+## 0.2.0-alpha.1 (2026-12-16)
 
 A pre-release, published under the `alpha` tag. `npm install engzero` still gives 0.1.1.
 Install this one by its version:
 
 ```sh
-npm install --global --ignore-scripts engzero@0.2.0-alpha.0
+npm install --global --ignore-scripts engzero@0.2.0-alpha.1
 ```
+
+It carries everything listed under 0.2.0-alpha.0 below, plus these fixes.
+
+### Fixed
+
+- `engzero setup` now uses the values of `--config` and `--default-project`. It ignored
+  both and asked for them anyway.
+- `engzero setup` now fails with a clear error when its input ends before every question
+  is answered. It used to exit 0 without writing a config.
+
+## 0.2.0-alpha.0 (2026-11-30)
+
+Tagged in Git but not published to npm. Its changes first reach npm in 0.2.0-alpha.1.
 
 ### If you stay on `state.json`
 
