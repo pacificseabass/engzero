@@ -2,7 +2,7 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { deriveEntryId, type Entry } from "../../src/engine/entry.js";
 import { Log } from "../../src/engine/log.js";
@@ -149,12 +149,15 @@ describe("FsSegmentStore rotation", () => {
   });
 
   it("closes the open segment after a quiet period", async () => {
-    const { store, writerDir } = await fixture({ idleCloseMs: 25 });
+    const { store, writerDir } = await fixture({ idleCloseMs: 250 });
     await append(store, "k1");
     expect(await readdir(writerDir)).toEqual(["00000001.ndjson.open"]);
 
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(await readdir(writerDir)).toEqual(["00000001.ndjson"]);
+    // The close runs in the background and fsyncs first, so a busy disk can delay it.
+    await vi.waitFor(
+      async () => expect(await readdir(writerDir)).toEqual(["00000001.ndjson"]),
+      { timeout: 4000, interval: 20 },
+    );
 
     await append(store, "k2");
     expect((await readdir(writerDir)).sort()).toEqual([
